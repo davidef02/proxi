@@ -32,6 +32,7 @@ const validBaseline = () => ({
     open_hash: "#/c/demo",
     settle_ms: 10000,
     warmup_runs: 1,
+    profile: "warm",
     ram_metric: "Win32 WorkingSetPrivate summed over the Tauri process tree (MB = 2^20 bytes)",
     interactive: "[data-testid=next-action] visible and enabled on #/c/demo",
     cold_start: "launch to interactive, prebuilt UI",
@@ -141,6 +142,7 @@ test("buildBaseline: medians of the runs, key order, and a valid document", asyn
     "cold_start_ms",
   ]);
   assert.equal(baseline.method.warmup_runs, 1);
+  assert.equal(baseline.method.profile, "warm");
   assert.equal(baseline.method.fixture, "demo");
   assert.deepEqual(validateBaseline(baseline), []);
 });
@@ -158,6 +160,7 @@ test("buildBaseline: the method records the fixture, route and settle time", asy
   const baseline = buildBaseline({ runs, ...rest, tauri: "2.0.0", warmupRuns: 1 });
   assert.equal(baseline.method.open_hash, "#/c/demo");
   assert.equal(baseline.method.settle_ms, 10000);
+  assert.equal(baseline.method.profile, "warm");
   assert.match(baseline.method.ram_metric, /WorkingSetPrivate/);
   assert.match(baseline.method.interactive, /next-action/);
 });
@@ -274,6 +277,23 @@ test("validateBaseline: rejects a wrong settle time", async () => {
   const obj = validBaseline();
   obj.method.settle_ms = 5000;
   assert.notDeepEqual(validateBaseline(obj), []);
+});
+
+test("validateBaseline: accepts warm profile, rejects cold, and accepts absent legacy profile", async () => {
+  const { validateBaseline } = await bench();
+  const warm = validBaseline();
+  warm.method.profile = "warm";
+  assert.deepEqual(validateBaseline(warm), []);
+
+  const cold = validBaseline();
+  cold.method.profile = "cold";
+  const coldErrors = validateBaseline(cold);
+  assert.notDeepEqual(coldErrors, []);
+  assert.ok(coldErrors.some((e: string) => e.includes("warm")));
+
+  const legacy = validBaseline();
+  delete (legacy.method as { profile?: string }).profile;
+  assert.deepEqual(validateBaseline(legacy), []);
 });
 
 test("validateBaseline: rejects a non-positive run measurement", async () => {
@@ -455,5 +475,55 @@ test("committed tauri baseline file matches the schema", async () => {
   assert.deepEqual(validateBaseline(obj), []);
   assert.equal(obj.runs.length, 5);
   assert.ok(!/[A-Za-z]:\\\\|\/Users\/|\/home\//.test(raw), "tauri baseline leaks an absolute path");
+});
+
+test("runEnv: every run of one execution shares the temp root's LEARNER_USER_DATA and WEBVIEW2_USER_DATA_FOLDER", async () => {
+  const { runEnv } = await bench();
+  const tmp1 = fs.mkdtempSync(path.join(os.tmpdir(), "proxi-bench-test-"));
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), "proxi-bench-test-"));
+  try {
+    const repo1 = path.join(tmp1, "repo");
+    const appRoot = path.join(here, "..");
+    const warmup = runEnv({ tmp: tmp1, repo: repo1, cdpPort: 1111, appRoot, proxiBin: "proxi.exe" });
+    const measured = runEnv({ tmp: tmp1, repo: repo1, cdpPort: 2222, appRoot, proxiBin: "proxi.exe" });
+    assert.equal(warmup.LEARNER_USER_DATA, measured.LEARNER_USER_DATA);
+    assert.equal(warmup.WEBVIEW2_USER_DATA_FOLDER, measured.WEBVIEW2_USER_DATA_FOLDER);
+    assert.ok(warmup.LEARNER_USER_DATA.startsWith(tmp1));
+    assert.ok(warmup.WEBVIEW2_USER_DATA_FOLDER.startsWith(tmp1));
+    assert.equal(warmup.LEARNER_REPO_ROOT, repo1);
+    assert.notEqual(warmup.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, measured.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS);
+
+    const other = runEnv({ tmp: tmp2, repo: path.join(tmp2, "repo"), cdpPort: 3333, appRoot, proxiBin: "proxi.exe" });
+    assert.notEqual(other.LEARNER_USER_DATA, warmup.LEARNER_USER_DATA);
+    assert.notEqual(other.WEBVIEW2_USER_DATA_FOLDER, warmup.WEBVIEW2_USER_DATA_FOLDER);
+  } finally {
+    fs.rmSync(tmp1, { recursive: true, force: true });
+    fs.rmSync(tmp2, { recursive: true, force: true });
+  }
+});
+
+test("withTempRoot: one temp root per execution, removed on success and when a run throws", async () => {
+  const { withTempRoot } = await bench();
+  let seen: string | undefined;
+  const result = await withTempRoot(async (tmp: string) => {
+    seen = tmp;
+    assert.equal(fs.existsSync(tmp), true);
+    return 42;
+  }, "proxi-bench-test-");
+  assert.equal(result, 42);
+  assert.ok(seen);
+  assert.equal(fs.existsSync(seen), false);
+
+  let failedRoot: string | undefined;
+  await assert.rejects(
+    withTempRoot(async (tmp: string) => {
+      failedRoot = tmp;
+      assert.equal(fs.existsSync(tmp), true);
+      throw new Error("run 2/5 failed");
+    }, "proxi-bench-test-"),
+    /run 2\/5 failed/,
+  );
+  assert.ok(failedRoot);
+  assert.equal(fs.existsSync(failedRoot), false);
 });
 

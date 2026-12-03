@@ -21,9 +21,13 @@ included and constant across runs.
 ## Runs
 
 Each execution discards 1 warm-up launch, then measures 5 runs. The file stores those 5 runs and their medians:
-`ram_idle_mb` and `cold_start_ms`. Every run is isolated: a temp copy of the fixture repo with `app/web/dist`, an
-isolated temp `WEBVIEW2_USER_DATA_FOLDER`, a temp `LEARNER_USER_DATA` folder, fake claude and an unreachable Anki URL.
-Foreign WebView2 instances never join the measured tree.
+`ram_idle_mb` and `cold_start_ms`. One temp root per execution is shared by the warm-up and every measured run:
+the fixture repo copy with `app/web/dist`, one `WEBVIEW2_USER_DATA_FOLDER`, one `LEARNER_USER_DATA` folder, fake
+claude and an unreachable Anki URL. The discarded warm-up warms that single WebView2 profile, so the measured launches
+are the launch the installed app lives — its profile persists in the app local data directory (`identifier` in
+`src-tauri/tauri.conf.json`) and is built only on its very first launch. The JSON records the method as
+`method.profile: "warm"`. The temp root is removed when the execution ends, also when a run throws. Foreign WebView2
+instances never join the measured tree.
 
 The embedding model stays runtime-downloaded to `.learner/models` and out of the application bundle, protecting the
 15 MB installer cap (enforced by `scripts/verify-release.mjs` in the release pipeline; not recorded in the

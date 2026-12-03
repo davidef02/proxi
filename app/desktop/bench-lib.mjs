@@ -1,5 +1,9 @@
 // Pure helpers behind `npm run bench:baseline`: medians, the PowerShell process-tree sample and its parser,
 // the baseline JSON shape and the repeatability check. No Electron or Playwright imports here.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 export const RUNS = 5;
 export const SETTLE_MS = 10_000;
 export const DRIFT_LIMIT = 0.10;
@@ -7,6 +11,8 @@ export const RAM_TARGET_FACTOR = 0.85;
 export const COLD_TARGET_FACTOR = 1.0;
 export const OPEN_HASH = "#/c/demo";
 export const INTERACTIVE_SELECTOR = '[data-testid="next-action"]';
+export const PROFILE = "warm";
+export const TEMP_ROOT_PREFIX = "proxi-bench-";
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
@@ -70,6 +76,7 @@ export function buildBaseline({ app, runs, date, commit, baseCommit, dirty, mach
       open_hash: OPEN_HASH,
       settle_ms: SETTLE_MS,
       warmup_runs: warmupRuns,
+      profile: PROFILE,
       ram_metric: "Win32 WorkingSetPrivate summed over the Tauri process tree (MB = 2^20 bytes)",
       interactive: "[data-testid=next-action] visible and enabled on #/c/demo",
       cold_start: "launch to interactive, prebuilt UI",
@@ -107,6 +114,9 @@ export function validateBaseline(obj, { runs = RUNS } = {}) {
     errors.push("runtime.tauri must be a non-empty string (legacy runtime.electron accepted for M05 baselines)");
   }
   if (obj.method?.settle_ms !== SETTLE_MS) errors.push(`method.settle_ms must be ${SETTLE_MS}`);
+  if (obj.method?.profile !== undefined && obj.method.profile !== PROFILE) {
+    errors.push(`method.profile must be "${PROFILE}"`);
+  }
 
   if (!Array.isArray(obj.runs) || obj.runs.length !== runs) {
     errors.push(`runs must contain exactly ${runs} samples`);
@@ -188,4 +198,47 @@ export function parseArgs(argv) {
     }
   }
   return opts;
+}
+
+export function makeTempRoot(prefix = TEMP_ROOT_PREFIX) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+export async function removeTempRoot(dir, { attempts = 10, delayMs = 200 } = {}) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      return;
+    } catch (e) {
+      if (attempt === attempts) throw e;
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+}
+
+export async function withTempRoot(fn, prefix = TEMP_ROOT_PREFIX) {
+  const tmp = makeTempRoot(prefix);
+  try {
+    return await fn(tmp);
+  } finally {
+    await removeTempRoot(tmp);
+  }
+}
+
+export function runEnv({ tmp, repo, cdpPort, appRoot, proxiBin, baseEnv = process.env, execPath = process.execPath }) {
+  return {
+    ...baseEnv,
+    LEARNER_REPO_ROOT: repo,
+    LEARNER_DATA_ROOT: repo,
+    LEARNER_PORT: "0",
+    LEARNER_USER_DATA: path.join(tmp, "userdata"),
+    LEARNER_CLAUDE_BIN: execPath,
+    LEARNER_CLAUDE_BIN_ARGS: JSON.stringify([path.join(appRoot, "test", "fake-claude.mjs")]),
+    LEARNER_ANKI_URL: "http://127.0.0.1:9",
+    LEARNER_OPEN_HASH: OPEN_HASH,
+    // The app resolves the binary under LEARNER_REPO_ROOT (the temp fixture repo): point it at the real one.
+    PROXI_BIN: proxiBin,
+    WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, "webview2"),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
+  };
 }
