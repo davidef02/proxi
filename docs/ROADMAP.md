@@ -37,6 +37,7 @@ Settled:
 - Shell: Tauri v2 su WebView2; wry custom, Electron, Avalonia e Wails (Go) scartati (ricerca 2026-11-18).
 - Aggiornamenti firmati = firme Ed25519 (minisign) su latest.json di GitHub Releases; installer non firmato Authenticode (SmartScreen solo al primo avvio).
 - UI: React mantenuto; Svelte 5 solo per eventuali rebuild futuri a pezzi.
+- Target RAM (−15% vs M05) e avvio a freddo (non più lento) restano: se dopo #78 non passano, si apre un altro giro di ottimizzazione in M06, senza rilassare l'Exit.
 
 ## M07 Interfaccia essenziale
 Goal: Ogni schermata è pulita come T3 Code e porta a Continua o Ripasso con un clic.
@@ -101,3 +102,6 @@ Settled:
 - I modelli locali si scelgono alle issue: quelli del report (Qwen 2.5, Llama 3.2) sono datati.
 
 ## Fog
+- Prossimo nodo ZPD tra corsi: Continua oggi avanza lineare nel singolo corso; da decidere se e come raccomandare il nodo ottimale tra tutti i corsi.
+- Modello persistente dello studente: quali tratti ricordare tra le sessioni (ritmo, conoscenze di partenza, analogie preferite) e dove salvarli.
+- Diagnosi dei misconcetti nella lezione HTML: la lezione standalone non diagnostica i distrattori sbagliati; da decidere se entra in M08 o dopo.
