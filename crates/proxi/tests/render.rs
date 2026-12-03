@@ -196,14 +196,14 @@ async fn a_dead_browser_fails_the_render_and_does_not_hang_the_close() {
         let renderer = Arc::clone(&renderer);
         async move {
             renderer
-                .run_demo_page("dead", "<!doctype html><p>x</p>", Duration::from_secs(1))
+                .run_demo_page("dead", "<!doctype html><p>x</p>", Duration::from_secs(5))
                 .await
         }
     });
 
     let deadline = Instant::now() + Duration::from_secs(30);
-    while renderer.browser_pid().is_none() {
-        assert!(Instant::now() < deadline, "the browser never started");
+    while renderer.browser_pid().is_none() || renderer.open_pages() == 0 {
+        assert!(Instant::now() < deadline, "the browser never opened a page");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     kill_process(renderer.browser_pid().expect("the browser has a pid"));
@@ -223,10 +223,15 @@ fn kill_process(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        use std::process::Command;
+        use std::process::{Command, Stdio};
 
+        // Kill only the root browser PID so it dies immediately instead of waiting on `/T` to
+        // terminate every child process first; Chromium children exit when the parent dies.
         let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .args(["/PID", &pid.to_string(), "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
