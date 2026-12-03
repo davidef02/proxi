@@ -1,3 +1,4 @@
+import "katex/dist/katex.min.css";
 import { Children, cloneElement, isValidElement, type ComponentProps } from "react";
 import { Streamdown } from "streamdown";
 import { code } from "@streamdown/code";
