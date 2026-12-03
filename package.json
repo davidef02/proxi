@@ -17,6 +17,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "tauri:smoke": "node scripts/tauri-smoke.mjs",
+    "tauri:startup": "node scripts/tauri-startup-cdp.mjs",
     "bench:baseline": "node app/desktop/bench-baseline.mjs --out docs/benchmark-tauri.json --compare docs/benchmark-rust.json"
   },
   "devDependencies": {
