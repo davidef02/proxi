@@ -38,6 +38,39 @@ struct ShellWindowState {
     last_normal: Mutex<Option<(f64, f64, f64, f64)>>,
 }
 
+/// Kills an owned backend tree if dropped before `disarm()`, covering setup/start errors after
+/// `start_server` spawned it (Tauri turns setup `Err` into a panic that skips `RunEvent::Exit`).
+struct OwnedBackendGuard {
+    pid: Option<u32>,
+    kill: fn(u32),
+}
+
+impl OwnedBackendGuard {
+    fn from_start(started: &shell::ServerStart) -> Self {
+        Self::with_killer(started, shell::kill_tree)
+    }
+
+    fn with_killer(started: &shell::ServerStart, kill: fn(u32)) -> Self {
+        let pid = match started {
+            shell::ServerStart::Own(backend) => Some(backend.pid),
+            shell::ServerStart::External { .. } => None,
+        };
+        Self { pid, kill }
+    }
+
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for OwnedBackendGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            (self.kill)(pid);
+        }
+    }
+}
+
 fn hex_to_color(hex: &str) -> Option<tauri::webview::Color> {
     if hex.len() != 7 || !hex.starts_with('#') {
         return None;
@@ -207,6 +240,7 @@ fn main() {
                     return Ok(());
                 }
             };
+            let mut backend_guard = OwnedBackendGuard::from_start(&started);
 
             let window_path = resolve_window_path(&handle)?;
 
@@ -323,6 +357,7 @@ fn main() {
                     .expect("repo root set by start_backend");
                 watch_backend(app.handle().clone(), backend, root);
             }
+            backend_guard.disarm();
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -498,6 +533,7 @@ fn start_backend(app: &tauri::App, env: &Vars) -> Result<(shell::ServerStart, Ur
         shell::spawn_backend(&bin_str, &args, env)
     };
     let started = shell::start_server(spawn, |base| shell::is_learner(base), env)?;
+    let mut backend_guard = OwnedBackendGuard::from_start(&started);
 
     // The window URL always comes from the backend stdout line, never a hard-coded port.
     let base = match &started {
@@ -517,6 +553,7 @@ fn start_backend(app: &tauri::App, env: &Vars) -> Result<(shell::ServerStart, Ur
     let parsed = url
         .parse()
         .map_err(|e| format!("invalid start URL {url}: {e}"))?;
+    backend_guard.disarm();
     Ok((started, parsed))
 }
 
@@ -552,4 +589,66 @@ fn kill_backend_tree(app: &AppHandle) {
         return;
     };
     shell::kill_tree(pid);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::sync::mpsc;
+
+    use super::*;
+
+    thread_local! {
+        static KILLED_PIDS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn record_kill(pid: u32) {
+        KILLED_PIDS.with(|pids| pids.borrow_mut().push(pid));
+    }
+
+    fn take_killed() -> Vec<u32> {
+        KILLED_PIDS.with(|pids| std::mem::take(&mut *pids.borrow_mut()))
+    }
+
+    fn own_start(pid: u32) -> shell::ServerStart {
+        shell::ServerStart::Own(shell::Backend {
+            url: "http://127.0.0.1:4317".to_string(),
+            port: 4317,
+            pid,
+            exit_code: mpsc::channel().1,
+        })
+    }
+
+    #[test]
+    fn owned_backend_guard_kills_own_pid_when_dropped_armed() {
+        take_killed();
+        let started = own_start(4242);
+        {
+            let _guard = OwnedBackendGuard::with_killer(&started, record_kill);
+        }
+        assert_eq!(take_killed(), vec![4242]);
+    }
+
+    #[test]
+    fn owned_backend_guard_does_not_kill_after_disarm() {
+        take_killed();
+        let started = own_start(4242);
+        {
+            let mut guard = OwnedBackendGuard::with_killer(&started, record_kill);
+            guard.disarm();
+        }
+        assert!(take_killed().is_empty());
+    }
+
+    #[test]
+    fn owned_backend_guard_ignores_external_backend() {
+        take_killed();
+        let started = shell::ServerStart::External {
+            url: "http://127.0.0.1:4317".to_string(),
+        };
+        {
+            let _guard = OwnedBackendGuard::with_killer(&started, record_kill);
+        }
+        assert!(take_killed().is_empty());
+    }
 }

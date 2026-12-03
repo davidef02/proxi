@@ -90,6 +90,10 @@ test("the window is main, hidden on the backend URL with production browser args
   assert.match(main, /additional_browser_args\(&shell::webview_browser_args\(\)\)/);
   assert.doesNotMatch(main, /about:blank/);
   assert.match(main, /start_backend\(app, &env\)[\s\S]*WebviewWindowBuilder::new\(\s*app,\s*"main",\s*WebviewUrl::External\(/);
+  assert.match(
+    main,
+    /start_backend\(app, &env\)[\s\S]*OwnedBackendGuard::from_start\(&started\)[\s\S]*WebviewWindowBuilder::new\(\s*app,\s*"main",\s*WebviewUrl::External\([\s\S]*backend_guard\.disarm\(\)/,
+  );
   assert.match(main, /eprintln!\("\{e\}"\)[\s\S]*?exit\(1\)/);
 });
 
