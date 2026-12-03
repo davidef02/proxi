@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "app": "tauri+rust",
-  "date": "2026-11-22T18:06:02.823Z",
-  "commit": "02e293b96f50248bf70b503c5d3bf423952df7d7",
-  "base_commit": "aed397bf91a6d52cc42c039ebd10f5d92fcc19b3",
-  "dirty": true,
+  "date": "2026-12-03T15:40:01.270Z",
+  "commit": "8499157a15a556af1cff1b5b355c4fb6efd0ff2e",
+  "base_commit": "d74891f75bdf4b12679f0439f0d8a736099e89a3",
+  "dirty": false,
   "machine": {
     "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
     "cores": 16,
@@ -24,37 +24,38 @@
     "open_hash": "#/c/demo",
     "settle_ms": 10000,
     "warmup_runs": 1,
+    "profile": "warm",
     "ram_metric": "Win32 WorkingSetPrivate summed over the Tauri process tree (MB = 2^20 bytes)",
     "interactive": "[data-testid=next-action] visible and enabled on #/c/demo",
     "cold_start": "launch to interactive, prebuilt UI"
   },
   "runs": [
     {
-      "ram_idle_mb": 186.9,
-      "cold_start_ms": 1604,
-      "processes": 9
+      "ram_idle_mb": 113.8,
+      "cold_start_ms": 613,
+      "processes": 8
     },
     {
-      "ram_idle_mb": 186.3,
-      "cold_start_ms": 1676,
-      "processes": 9
+      "ram_idle_mb": 118.1,
+      "cold_start_ms": 622,
+      "processes": 8
     },
     {
-      "ram_idle_mb": 177.2,
-      "cold_start_ms": 1564,
-      "processes": 9
+      "ram_idle_mb": 117.6,
+      "cold_start_ms": 604,
+      "processes": 8
     },
     {
-      "ram_idle_mb": 190.9,
-      "cold_start_ms": 1567,
-      "processes": 9
+      "ram_idle_mb": 114.4,
+      "cold_start_ms": 597,
+      "processes": 8
     },
     {
-      "ram_idle_mb": 177.7,
-      "cold_start_ms": 1569,
-      "processes": 9
+      "ram_idle_mb": 114.5,
+      "cold_start_ms": 607,
+      "processes": 8
     }
   ],
-  "ram_idle_mb": 186.3,
-  "cold_start_ms": 1569
+  "ram_idle_mb": 114.5,
+  "cold_start_ms": 607
 }
