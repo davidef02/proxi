@@ -78,6 +78,9 @@ Four guards are ported 1:1 from the former Electron main process:
 
 One Tauri 2.12.6 consequence: the guard handlers exist only on the window builders, so the main window is
 built in the Rust `setup` hook instead of coming from `tauri.conf.json` `app.windows` (that list is empty).
+The backend starts first and the main window is created directly on the backend-reported URL (no `about:blank`)
+with the production browser arguments — wry's defaults plus `--in-process-gpu --disable-background-networking
+--disable-component-update`, built by `webview_browser_args()` in `src-tauri/src/shell.rs`.
 
 ## Release (tag → Windows installer)
 
@@ -176,6 +179,8 @@ The NSIS installer runs in per-user mode (`currentUser`):
 
 `npm run tauri:smoke` (`scripts/tauri-smoke.mjs`) launches the app with fake claude and a temp copy of the fixture repo, checks the page
 renders and `/api/courses` answers, quits, and verifies the process is gone.
+
+`npm run tauri:startup` (`scripts/tauri-startup-cdp.mjs`) checks via CDP that the browser command line carries the CDP port and `--in-process-gpu` and that the page navigation history has a single backend-URL entry.
 
 ## Troubleshooting
 
