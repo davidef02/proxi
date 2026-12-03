@@ -1,9 +1,10 @@
-// Proxi desktop shell (Tauri v2 / WebView2). Spawns `proxi serve`, opens the hidden window on the
-// URL the backend prints, keeps a single instance, kills the backend tree on quit and relaunches
-// the app when the backend exits cleanly — the Electron contract of app/desktop/main.mjs, ported.
-// All spawn/port/URL logic lives in shell.rs where the unit tests exercise it directly; the web
-// guards live in guards.rs and are attached to every window here. The main window is built in
-// setup (not tauri.conf.json) because tauri 2.12.6 exposes the guard handlers only on builders.
+// Proxi desktop shell (Tauri v2 / WebView2). Spawns `proxi serve`, creates the hidden window
+// directly on the backend-reported URL with the production browser arguments, keeps a single
+// instance, kills the backend tree on quit and relaunches the app when the backend exits cleanly
+// — the Electron contract of app/desktop/main.mjs, ported. All spawn/port/URL logic lives in
+// shell.rs where the unit tests exercise it directly; the web guards live in guards.rs and are
+// attached to every window here. The main window is built in setup (not tauri.conf.json) because
+// tauri 2.12.6 exposes the guard handlers only on builders.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -28,12 +29,46 @@ use shell::Vars;
 struct BackendState {
     pid: Mutex<Option<u32>>,
     quitting: AtomicBool,
+    root: Mutex<Option<PathBuf>>,
 }
 
 struct ShellWindowState {
     chrome: Mutex<window::Chrome>,
     zoom: Mutex<f64>,
     last_normal: Mutex<Option<(f64, f64, f64, f64)>>,
+}
+
+/// Kills an owned backend tree if dropped before `disarm()`, covering setup/start errors after
+/// `start_server` spawned it (Tauri turns setup `Err` into a panic that skips `RunEvent::Exit`).
+struct OwnedBackendGuard {
+    pid: Option<u32>,
+    kill: fn(u32),
+}
+
+impl OwnedBackendGuard {
+    fn from_start(started: &shell::ServerStart) -> Self {
+        Self::with_killer(started, shell::kill_tree)
+    }
+
+    fn with_killer(started: &shell::ServerStart, kill: fn(u32)) -> Self {
+        let pid = match started {
+            shell::ServerStart::Own(backend) => Some(backend.pid),
+            shell::ServerStart::External { .. } => None,
+        };
+        Self { pid, kill }
+    }
+
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for OwnedBackendGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            (self.kill)(pid);
+        }
+    }
 }
 
 fn hex_to_color(hex: &str) -> Option<tauri::webview::Color> {
@@ -192,9 +227,20 @@ fn main() {
         .invoke_handler(tauri::generate_handler![set_chrome, set_zoom])
         .setup(move |app| {
             // The main window cannot come from tauri.conf.json: the guard handlers only exist on
-            // the builders, so it is built here, before the backend URL is known (about:blank).
+            // the builders, so it is built here directly on the backend URL with the production
+            // browser arguments once start_backend reports the address.
             let handle = app.handle().clone();
             app.manage(ShellGuards::default());
+
+            let (started, url) = match start_backend(app, &env) {
+                Ok(res) => res,
+                Err(e) => {
+                    eprintln!("{e}");
+                    app.handle().exit(1);
+                    return Ok(());
+                }
+            };
+            let mut backend_guard = OwnedBackendGuard::from_start(&started);
 
             let window_path = resolve_window_path(&handle)?;
 
@@ -225,8 +271,9 @@ fn main() {
             let mut win_builder = WebviewWindowBuilder::new(
                 app,
                 "main",
-                WebviewUrl::External("about:blank".parse().unwrap()),
+                WebviewUrl::External(url),
             )
+            .additional_browser_args(&shell::webview_browser_args())
             .title("Proxi")
             .decorations(false)
             .min_inner_size(1000.0, 680.0)
@@ -290,10 +337,27 @@ fn main() {
                 let _ = win.set_background_color(Some(color));
             }
 
-            if let Err(e) = start_backend(app, &env) {
-                eprintln!("{e}");
-                app.handle().exit(1);
+            if let Some(state) = app.try_state::<ShellWindowState>() {
+                let zoom = *state.zoom.lock().unwrap();
+                if zoom != 1.0 {
+                    let _ = win.set_zoom(zoom);
+                }
             }
+            let _ = win.show();
+            let _ = win.set_focus();
+
+            if let shell::ServerStart::Own(backend) = started {
+                let state = app.state::<BackendState>();
+                *state.pid.lock().expect("pid mutex") = Some(backend.pid);
+                let root = state
+                    .root
+                    .lock()
+                    .expect("root mutex")
+                    .clone()
+                    .expect("repo root set by start_backend");
+                watch_backend(app.handle().clone(), backend, root);
+            }
+            backend_guard.disarm();
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -449,7 +513,7 @@ fn prepend_path() {
     }
 }
 
-fn start_backend(app: &tauri::App, env: &Vars) -> Result<(), String> {
+fn start_backend(app: &tauri::App, env: &Vars) -> Result<(shell::ServerStart, Url), String> {
     app.manage(BackendState::default());
     let exe_dir = std::env::current_exe()
         .map_err(|e| format!("cannot locate the shell exe: {e}"))?
@@ -457,6 +521,7 @@ fn start_backend(app: &tauri::App, env: &Vars) -> Result<(), String> {
         .map(PathBuf::from)
         .ok_or_else(|| "the shell exe has no parent dir".to_string())?;
     let root = shell::repo_root(env, &exe_dir);
+    *app.state::<BackendState>().root.lock().expect("root mutex") = Some(root.clone());
     let dist = root.join("app").join("web").join("dist");
     let bin = shell::proxi_binary_path(&root, env)?;
     let bin_str = bin.display().to_string();
@@ -468,6 +533,7 @@ fn start_backend(app: &tauri::App, env: &Vars) -> Result<(), String> {
         shell::spawn_backend(&bin_str, &args, env)
     };
     let started = shell::start_server(spawn, |base| shell::is_learner(base), env)?;
+    let mut backend_guard = OwnedBackendGuard::from_start(&started);
 
     // The window URL always comes from the backend stdout line, never a hard-coded port.
     let base = match &started {
@@ -484,28 +550,11 @@ fn start_backend(app: &tauri::App, env: &Vars) -> Result<(), String> {
             .set_app_origin(base_url.origin().ascii_serialization());
     }
     let url = shell::start_url(&base, env.get("LEARNER_OPEN_HASH").map(String::as_str));
-    let win = app
-        .get_webview_window("main")
-        .ok_or_else(|| "the main window is missing from the setup".to_string())?;
-    win.navigate(
-        url.parse()
-            .map_err(|e| format!("invalid start URL {url}: {e}"))?,
-    )
-    .map_err(|e| format!("cannot open {url}: {e}"))?;
-    if let Some(state) = app.try_state::<ShellWindowState>() {
-        let zoom = *state.zoom.lock().unwrap();
-        if zoom != 1.0 {
-            let _ = win.set_zoom(zoom);
-        }
-    }
-    let _ = win.show();
-    let _ = win.set_focus();
-
-    if let shell::ServerStart::Own(backend) = started {
-        *app.state::<BackendState>().pid.lock().expect("pid mutex") = Some(backend.pid);
-        watch_backend(app.handle().clone(), backend, root);
-    }
-    Ok(())
+    let parsed = url
+        .parse()
+        .map_err(|e| format!("invalid start URL {url}: {e}"))?;
+    backend_guard.disarm();
+    Ok((started, parsed))
 }
 
 /// The backend exiting with code 0 while we are not quitting is the self-update relaunch signal
@@ -540,4 +589,66 @@ fn kill_backend_tree(app: &AppHandle) {
         return;
     };
     shell::kill_tree(pid);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::sync::mpsc;
+
+    use super::*;
+
+    thread_local! {
+        static KILLED_PIDS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn record_kill(pid: u32) {
+        KILLED_PIDS.with(|pids| pids.borrow_mut().push(pid));
+    }
+
+    fn take_killed() -> Vec<u32> {
+        KILLED_PIDS.with(|pids| std::mem::take(&mut *pids.borrow_mut()))
+    }
+
+    fn own_start(pid: u32) -> shell::ServerStart {
+        shell::ServerStart::Own(shell::Backend {
+            url: "http://127.0.0.1:4317".to_string(),
+            port: 4317,
+            pid,
+            exit_code: mpsc::channel().1,
+        })
+    }
+
+    #[test]
+    fn owned_backend_guard_kills_own_pid_when_dropped_armed() {
+        take_killed();
+        let started = own_start(4242);
+        {
+            let _guard = OwnedBackendGuard::with_killer(&started, record_kill);
+        }
+        assert_eq!(take_killed(), vec![4242]);
+    }
+
+    #[test]
+    fn owned_backend_guard_does_not_kill_after_disarm() {
+        take_killed();
+        let started = own_start(4242);
+        {
+            let mut guard = OwnedBackendGuard::with_killer(&started, record_kill);
+            guard.disarm();
+        }
+        assert!(take_killed().is_empty());
+    }
+
+    #[test]
+    fn owned_backend_guard_ignores_external_backend() {
+        take_killed();
+        let started = shell::ServerStart::External {
+            url: "http://127.0.0.1:4317".to_string(),
+        };
+        {
+            let _guard = OwnedBackendGuard::with_killer(&started, record_kill);
+        }
+        assert!(take_killed().is_empty());
+    }
 }

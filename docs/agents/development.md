@@ -52,6 +52,7 @@ workspace CI compiles and needs WebView2):
 npm run tauri:dev   # Tauri shell (src-tauri/) in dev mode
 npm run tauri:build # Tauri shell release build
 npm run tauri:smoke # Tauri shell smoke (scripts/tauri-smoke.mjs)
+npm run tauri:startup # CDP startup checks (scripts/tauri-startup-cdp.mjs)
 ```
 
 `npm run eval -- [scenario] [--engine claude|agy|opencode] [--settings <file>] [--timeout <min>]` drives

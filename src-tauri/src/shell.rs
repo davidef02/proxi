@@ -418,6 +418,23 @@ pub fn kill_tree(pid: u32) {
     let _ = cmd.status();
 }
 
+/// wry 0.57.2 default WebView2 browser args (webview2/mod.rs:312-317 with autoplay: true at lib.rs:881).
+pub const WRY_DEFAULT_BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+
+/// Extra production flags appended to wry's defaults for lower WebView2 process count and idle RAM.
+pub const PRODUCTION_BROWSER_ARGS: &str =
+    "--in-process-gpu --disable-background-networking --disable-component-update";
+
+/// Production WebView2 browser arguments for the main window.
+///
+/// Setting `additional_browser_args` programmatically replaces wry's defaults (wry 0.57.2
+/// webview2/mod.rs:309-337), so we restate them here (A3). WebView2 still appends
+/// `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` on top of this string when launching (A4).
+pub fn webview_browser_args() -> String {
+    format!("{WRY_DEFAULT_BROWSER_ARGS} {PRODUCTION_BROWSER_ARGS}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,5 +790,37 @@ mod tests {
         assert_eq!(res.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn webview_browser_args_matches_exact_default_plus_production_flags() {
+        assert_eq!(
+            webview_browser_args(),
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --in-process-gpu --disable-background-networking --disable-component-update"
+        );
+    }
+
+    #[test]
+    fn webview_browser_args_contains_required_flags() {
+        let args = webview_browser_args();
+        for flag in [
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+            "--autoplay-policy=no-user-gesture-required",
+            "--in-process-gpu",
+            "--disable-background-networking",
+            "--disable-component-update",
+        ] {
+            assert!(args.contains(flag), "missing {flag} in {args:?}");
+        }
+    }
+
+    #[test]
+    fn webview_browser_args_excludes_disallowed_flags() {
+        let args = webview_browser_args();
+        assert!(!args.contains("--disable-gpu"), "unexpected --disable-gpu in {args:?}");
+        assert!(
+            !args.contains("--renderer-process-limit"),
+            "unexpected --renderer-process-limit in {args:?}"
+        );
     }
 }

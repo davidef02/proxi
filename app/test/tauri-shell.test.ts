@@ -80,12 +80,28 @@ test("a clean backend exit code 0 relaunches, anything else is logged, never rel
   assert.match(main, /if state\.quitting\.load\(Ordering::SeqCst\)/);
 });
 
-test("the window is main, hidden until the start URL is known (built in setup for guard handlers)", () => {
+test("the window is main, hidden on the backend URL with production browser args after start_backend", () => {
   assert.equal(conf.productName, "Proxi");
   assert.equal(conf.app.windows.length, 0, "window moved to setup so guard handlers can attach to builder");
   assert.match(main, /WebviewWindowBuilder::new\(\s*app,\s*"main"/);
   assert.match(main, /\.title\("Proxi"\)/);
   assert.match(main, /\.visible\(false\)/);
+  assert.match(main, /WebviewUrl::External\(/);
+  assert.match(main, /additional_browser_args\(&shell::webview_browser_args\(\)\)/);
+  assert.doesNotMatch(main, /about:blank/);
+  assert.match(main, /start_backend\(app, &env\)[\s\S]*WebviewWindowBuilder::new\(\s*app,\s*"main",\s*WebviewUrl::External\(/);
+  assert.match(
+    main,
+    /start_backend\(app, &env\)[\s\S]*OwnedBackendGuard::from_start\(&started\)[\s\S]*WebviewWindowBuilder::new\(\s*app,\s*"main",\s*WebviewUrl::External\([\s\S]*backend_guard\.disarm\(\)/,
+  );
+  assert.match(main, /eprintln!\("\{e\}"\)[\s\S]*?exit\(1\)/);
+});
+
+test("start_backend arms OwnedBackendGuard before URL parsing so early errors kill the spawned backend", () => {
+  assert.match(
+    main,
+    /fn start_backend[\s\S]*?shell::start_server\([\s\S]*?OwnedBackendGuard::from_start\(&started\)[\s\S]*?\.parse\(\)[\s\S]*?backend_guard\.disarm\(\)/,
+  );
 });
 
 test("the bundle is active for NSIS installer in the release pipeline", () => {
