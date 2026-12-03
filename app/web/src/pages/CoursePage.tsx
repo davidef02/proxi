@@ -205,6 +205,7 @@ export function CoursePage({ slug }: { slug: string }) {
       await startSession(config);
     } catch (e) {
       setFail(e instanceof Error ? e.message : String(e));
+    } finally {
       setBusy(false);
     }
   };
