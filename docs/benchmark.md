@@ -1,7 +1,8 @@
 # Benchmark baseline
 
-`docs/benchmark-tauri.json` is the Tauri v2 + Rust baseline. Compare a run only with a baseline generated on
-the same machine: the `machine` and `os` fields record what it ran on.
+`docs/benchmark-tauri.json` is the Tauri v2 + Rust baseline. `docs/benchmark-rust.json` is the Electron+Rust M05
+baseline re-measured with the same warm-profile method (commit `e807c54`), so the M06 comparison is like for like.
+Compare a run only with a baseline generated on the same machine: the `machine` and `os` fields record what it ran on.
 
 ## Metric
 
@@ -42,9 +43,10 @@ npm run bench:baseline
 ```
 
 This writes `docs/benchmark-tauri.json` and asserts against `docs/benchmark-rust.json` via
-`--compare docs/benchmark-rust.json`: it exits 0 only when both target thresholds are met (`ram_idle_mb <= 144.6`
-and `cold_start_ms <= 740`, deriving targets via `targetThresholds(prev)` where `ram = round1(170.1 * 0.85) = 144.6`
-and `cold = 740 * 1.0 = 740`). Above either target, the command exits 1.
+`--compare docs/benchmark-rust.json`: it exits 0 only when both target thresholds are met (`ram_idle_mb <= 118.9`
+and `cold_start_ms <= 641`, deriving targets via `targetThresholds(prev)` from the warm re-measure
+(`method.profile: "warm"`) where `ram = round1(139.9 * 0.85) = 118.9` and `cold = 641 * 1.0 = 641`). Above either
+target, the command exits 1.
 
 To check repeatability between two runs without the one-sided target assert:
 

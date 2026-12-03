@@ -477,6 +477,18 @@ test("committed tauri baseline file matches the schema", async () => {
   assert.ok(!/[A-Za-z]:\\\\|\/Users\/|\/home\//.test(raw), "tauri baseline leaks an absolute path");
 });
 
+test("committed M05 rust baseline is the warm re-measure of e807c54", async () => {
+  const { validateBaseline } = await bench();
+  const raw = fs.readFileSync(path.join(here, "../../docs/benchmark-rust.json"), "utf8");
+  const obj = JSON.parse(raw);
+  assert.equal(obj.app, "electron+rust");
+  assert.ok(obj.commit.startsWith("e807c54"));
+  assert.equal(obj.method.profile, "warm");
+  assert.equal(obj.runs.length, 5);
+  assert.deepEqual(validateBaseline(obj), []);
+  assert.ok(!/[A-Za-z]:\\\\|\/Users\/|\/home\//.test(raw), "rust baseline leaks an absolute path");
+});
+
 test("runEnv: every run of one execution shares the temp root's LEARNER_USER_DATA and WEBVIEW2_USER_DATA_FOLDER", async () => {
   const { runEnv } = await bench();
   const tmp1 = fs.mkdtempSync(path.join(os.tmpdir(), "proxi-bench-test-"));
