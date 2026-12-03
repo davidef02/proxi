@@ -19,25 +19,11 @@ Vision: Ottimizzare il processo di apprendimento riducendo al minimo l'attrito n
 - [x] M03 Motore ZPD globale (2026-11-06): Conoscenza globale per significato, ancoraggio idee e confine ZPD senza sovraccarico contesto.
 - [x] M04 Nuova identità (2026-11-11): App rinominata Proxi, repo pubblico pulito, ia-teacher archiviato.
 - [x] M05 Backend Rust (2026-11-18): Backend e comandi in un unico binario Rust
-- [ ] M06 App nativa Tauri
+- [x] M06 App nativa Tauri (2026-12-03): App Tauri firmata e autoaggiornabile, avvio e RAM entro gli obiettivi.
 - [ ] M07 Interfaccia essenziale
 - [ ] M08 Varietà di esercizi
 - [ ] M09 Materiale del corso
 - [ ] M10 Modelli locali
-
-## M06 App nativa Tauri
-Goal: Proxi si installa e si aggiorna come app Tauri su Windows, senza Electron, consumando meno risorse.
-Exit:
-- L'installer Windows è su GitHub Releases e l'app si aggiorna da Impostazioni con aggiornamenti firmati.
-- RAM a riposo almeno −15% rispetto alla misura di M05 e installer Windows sotto i 15 MB; avvio a freddo non più lento.
-- Finestra, tema, zoom, appunti, microfono, link esterni, istanza singola e segreti nel keychain funzionano come in Electron.
-- Electron e l'aggiornamento via `git pull` sono rimossi.
-- La CI compila Windows, macOS e Linux, e il README spiega come compilare per tutti e tre.
-Settled:
-- Shell: Tauri v2 su WebView2; wry custom, Electron, Avalonia e Wails (Go) scartati (ricerca 2026-11-18).
-- Aggiornamenti firmati = firme Ed25519 (minisign) su latest.json di GitHub Releases; installer non firmato Authenticode (SmartScreen solo al primo avvio).
-- UI: React mantenuto; Svelte 5 solo per eventuali rebuild futuri a pezzi.
-- Target RAM (−15% vs M05) e avvio a freddo (non più lento) restano: se dopo #78 non passano, si apre un altro giro di ottimizzazione in M06, senza rilassare l'Exit.
 
 ## M07 Interfaccia essenziale
 Goal: Ogni schermata è pulita come T3 Code e porta a Continua o Ripasso con un clic.
