@@ -377,6 +377,25 @@ pub fn closed_port_url() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+/// A TCP socket bound to `127.0.0.1:0` without `listen()`: connections are refused while the
+/// guard lives, and the OS cannot reassign the port to a parallel test's `bind(0)`.
+pub struct ClosedPort {
+    pub url: String,
+    _socket: tokio::net::TcpSocket,
+}
+
+pub fn closed_port() -> ClosedPort {
+    let socket = tokio::net::TcpSocket::new_v4().expect("create closed-port socket");
+    socket
+        .bind("127.0.0.1:0".parse().expect("loopback addr"))
+        .expect("bind closed port");
+    let port = socket.local_addr().expect("closed port address").port();
+    ClosedPort {
+        url: format!("http://127.0.0.1:{port}"),
+        _socket: socket,
+    }
+}
+
 /// A listener that never accepts, with its accept queue already full: a further connect hangs in
 /// SYN retransmission instead of being refused, like a host that drops packets.
 pub struct Blackhole {

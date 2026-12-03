@@ -4,7 +4,7 @@ mod common;
 
 use common::anki_seed::{open_state, seed};
 use common::fake_anki::{FakeAnki, FakeState};
-use common::TempDir;
+use common::{closed_port, ClosedPort, TempDir};
 use proxi::anki_client::{AnkiClient, FETCH_FAILED, TIMED_OUT};
 use proxi::anki_status::{start_review, status_all, status_for_course, ReviewStart};
 use proxi::protocol::AnkiStatusResponse;
@@ -18,12 +18,12 @@ async fn setup(state: FakeState) -> (TempDir, FakeAnki, AnkiClient) {
     (data, fake, client)
 }
 
-/// A port nothing listens on: Anki is closed.
-fn closed_client() -> AnkiClient {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port to drop");
-    let port = listener.local_addr().expect("addr").port();
-    drop(listener);
-    AnkiClient::new(format!("http://127.0.0.1:{port}")).expect("build anki client")
+/// A port nothing listens on: Anki is closed. Keeps the unbound socket alive so parallel tests
+/// cannot bind the same ephemeral port.
+fn closed_client() -> (ClosedPort, AnkiClient) {
+    let closed = closed_port();
+    let client = AnkiClient::new(&closed.url).expect("build anki client");
+    (closed, client)
 }
 
 fn serialise(status: &AnkiStatusResponse) -> String {
@@ -137,7 +137,7 @@ async fn stats_fall_back_in_javascript_key_order() {
 async fn a_closed_anki_is_offline_for_all_and_for_one_course() {
     let data = common::temp_dir("anki-status-closed");
     seed(&data.0);
-    let client = closed_client();
+    let (_closed, client) = closed_client();
 
     let all = status_all(&client, &data.0).await;
     let all_error = all.error.clone().expect("error text");
@@ -221,7 +221,7 @@ async fn a_gui_deck_review_error_is_reported() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_anki_fails_the_review() {
-    let client = closed_client();
+    let (_closed, client) = closed_client();
 
     let ReviewStart::Failed(error) = start_review(&client, "Proxi::Demo").await else {
         panic!("a closed Anki must fail the review");
