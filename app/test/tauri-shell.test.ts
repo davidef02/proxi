@@ -97,6 +97,13 @@ test("the window is main, hidden on the backend URL with production browser args
   assert.match(main, /eprintln!\("\{e\}"\)[\s\S]*?exit\(1\)/);
 });
 
+test("start_backend arms OwnedBackendGuard before URL parsing so early errors kill the spawned backend", () => {
+  assert.match(
+    main,
+    /fn start_backend[\s\S]*?shell::start_server\([\s\S]*?OwnedBackendGuard::from_start\(&started\)[\s\S]*?\.parse\(\)[\s\S]*?backend_guard\.disarm\(\)/,
+  );
+});
+
 test("the bundle is active for NSIS installer in the release pipeline", () => {
   assert.equal(conf.bundle.active, true);
   assert.deepEqual(conf.bundle.targets, ["nsis"]);
