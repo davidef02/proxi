@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Play } from "lucide-react";
 import { api } from "../api.ts";
 import type { AskAnswer, ChatItem, Decision, InteractiveItem, QuizAnswer, SessionStatus } from "../../../shared/protocol.ts";
-import { Composer } from "./Composer.tsx";
+import { Composer, TurnError } from "./Composer.tsx";
 import { ConfidencePicker } from "./ConfidenceRail.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { askOptions, type AskItem } from "./cards/AskCard.tsx";
@@ -177,7 +177,7 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
       <section data-dock aria-label="Verifica in attesa" className="mx-auto w-full max-w-[46rem] space-y-2.5">
         <div data-testid="reading-thinking-field" className="rounded-xl border border-hairline bg-card/60 p-3 shadow-sm">
           <div className="mb-1.5 flex items-center justify-between">
-            <label htmlFor={`reading-thinking-${item.requestId}`} className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <label htmlFor={`reading-thinking-${item.requestId}`} className="block text-[11px] font-semibold text-muted-foreground">
               Cosa stavi pensando leggendo?
             </label>
             <DictationButton dictation={dictation} compact />
@@ -237,7 +237,7 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
         </>
       }
     >
-      <p className="mb-2 text-[11px] uppercase tracking-wider text-muted-foreground">{KIND_LABEL[input.kind]}</p>
+      <p className="mb-2 text-[11px] text-muted-foreground">{KIND_LABEL[input.kind]}</p>
       <Markdown text={input.question} className="sm font-medium" />
       <fieldset disabled={busy} className="mt-3 space-y-1.5">
         <legend className="sr-only">{multi ? "Scegli tutte le risposte giuste" : "Scegli una risposta"}</legend>
@@ -490,29 +490,41 @@ function DecisionDock({ item, sessionId }: { item: Extract<ChatItem, { kind: "pl
 
 
 /** Practice: the statement stays in view (collapsible) above the learner's reasoning field. */
-function PracticeDock({ problem, sessionId, status, retryable }: { problem: Extract<ChatItem, { kind: "problem" }>; sessionId: string; status: SessionStatus; retryable?: boolean }) {
+function PracticeDock({ problem, sessionId, status, retryable, lastError }: { problem: Extract<ChatItem, { kind: "problem" }>; sessionId: string; status: SessionStatus; retryable?: boolean; lastError?: string }) {
   return (
     <div className="mx-auto w-full max-w-[46rem] space-y-2">
       <details open className="max-h-[var(--practice-details-max-h,36vh)] overflow-y-auto rounded-xl border border-border bg-card px-4 py-2.5">
-        <summary className="cursor-pointer text-[11px] uppercase tracking-wider text-muted-foreground">Problema</summary>
+        <summary className="cursor-pointer text-[11px] text-muted-foreground">Problema</summary>
         <div className="mt-2">
           <Markdown text={problem.input.statement} className="sm" />
         </div>
       </details>
-      <Composer sessionId={sessionId} status={status} placeholder="Il tuo ragionamento…" retryable={retryable} />
+      <Composer sessionId={sessionId} status={status} placeholder="Il tuo ragionamento…" retryable={retryable} lastError={lastError} />
     </div>
   );
 }
 
-export function Dock({ sessionId, status, pending, problem, retryable }: { sessionId: string; status: SessionStatus; pending: InteractiveItem | null; problem?: Extract<ChatItem, { kind: "problem" }> | null; retryable?: boolean }) {
-  if (!pending) return problem ? <PracticeDock problem={problem} sessionId={sessionId} status={status} retryable={retryable} /> : <Composer sessionId={sessionId} status={status} retryable={retryable} />;
+export function Dock({ sessionId, status, pending, problem, retryable, lastError }: { sessionId: string; status: SessionStatus; pending: InteractiveItem | null; problem?: Extract<ChatItem, { kind: "problem" }> | null; retryable?: boolean; lastError?: string }) {
+  if (!pending) return problem ? <PracticeDock problem={problem} sessionId={sessionId} status={status} retryable={retryable} lastError={lastError} /> : <Composer sessionId={sessionId} status={status} retryable={retryable} lastError={lastError} />;
   // key: a new question remounts the dock, so each one starts with a clean form.
+  let card: ReactNode;
   switch (pending.kind) {
     case "quiz":
-      return <QuizDock key={pending.id} item={pending} sessionId={sessionId} />;
+      card = <QuizDock key={pending.id} item={pending} sessionId={sessionId} />;
+      break;
     case "ask":
-      return <AskDock key={pending.id} item={pending} sessionId={sessionId} />;
+      card = <AskDock key={pending.id} item={pending} sessionId={sessionId} />;
+      break;
     default:
-      return <DecisionDock key={pending.id} item={pending} sessionId={sessionId} />;
+      card = <DecisionDock key={pending.id} item={pending} sessionId={sessionId} />;
+      break;
   }
+  return (
+    <>
+      <div className="mx-auto w-full max-w-[46rem]">
+        <TurnError sessionId={sessionId} status={status} retryable={retryable} lastError={lastError} />
+      </div>
+      {card}
+    </>
+  );
 }

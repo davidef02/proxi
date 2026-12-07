@@ -18,11 +18,15 @@ interface Ctx {
   live: boolean;
   /** requestId of the item shown in the dock: quizzes and asks render nothing here until they are answered. */
   pendingId?: string;
+  /** Text of the current turn error, shown in the dock: its error notice is not repeated in the chat. */
+  hideNotice?: string;
 }
 
 /** Items that draw nothing (empty teacher text, a quiz/ask that is still in the dock). */
 const hidden = (it: ChatItem, ctx: Ctx) =>
-  (it.kind === "teacher" && !it.text && !it.streaming) || ((it.kind === "quiz" || it.kind === "ask") && it.requestId === ctx.pendingId);
+  (it.kind === "teacher" && !it.text && !it.streaming)
+  || ((it.kind === "quiz" || it.kind === "ask") && it.requestId === ctx.pendingId)
+  || (it.kind === "notice" && it.level === "error" && !!ctx.hideNotice && it.text === ctx.hideNotice);
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -88,10 +92,10 @@ function Item({ item, ctx }: { item: ChatItem; ctx: Ctx }) {
   }
 }
 
-export function Chat({ items, sessionId, live, pendingId }: { items: ChatItem[] } & Ctx) {
+export function Chat({ items, sessionId, live, pendingId, hideNotice }: { items: ChatItem[] } & Ctx) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const ctx: Ctx = { sessionId, live, pendingId };
+  const ctx: Ctx = { sessionId, live, pendingId, hideNotice };
   const visible = items.filter((it) => !hidden(it, ctx));
   // Follow the stream only while the learner has not scrolled up.
   useEffect(() => {
