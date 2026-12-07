@@ -11,7 +11,7 @@ export const field =
 export function Card({ title, tone = "default", className = "", children }: { title?: ReactNode; tone?: "default" | "muted"; className?: string; children: ReactNode }) {
   return (
     <section className={`relative min-w-0 break-words rounded-lg border border-hairline p-4 ${tone === "muted" ? "text-muted-foreground" : "bg-card"} ${className}`}>
-      {title && <h3 className="mb-2 text-[11px] uppercase tracking-wider text-muted-foreground">{title}</h3>}
+      {title && <h3 className="mb-2 text-[11px] text-muted-foreground">{title}</h3>}
       {children}
     </section>
   );

@@ -1,4 +1,4 @@
-// Session status (token breakdown in its tooltip) and actions, portalled into the app top bar; the title is the last path segment.
+// Session status and actions, portalled into the app top bar; the title is the last path segment.
 
 import { Dumbbell, Workflow } from "lucide-react";
 import { api } from "../api.ts";
@@ -12,19 +12,13 @@ import { TAB_LABEL, type Tab } from "./SidePane.tsx";
 const ICON = { plan: Workflow, exercises: Dumbbell } as const;
 const DOT: Record<SessionState["status"], string> = { starting: "bg-muted-foreground", running: "bg-info", waiting: "bg-warn", idle: "bg-good", error: "bg-bad", closed: "bg-border" };
 
-const fmt = (n: number) => n.toLocaleString("it-IT");
-
 export function SessionHeader({ session: s, connected, panel, onPanel }: { session: SessionState; connected: boolean; panel: Tab | null; onPanel: (t: Tab | null) => void }) {
   usePathTitle(s.title);
   const working = s.status === "running" || s.status === "starting";
   const tabs: Tab[] = ["plan", "exercises"];
-  const u = s.usage;
-  const tokens = u.turns
-    ? `Token di questa sessione · ${u.turns} turni · nuovi ${fmt(u.inputTokens + u.cacheCreationTokens)} · in uscita ${fmt(u.outputTokens)} · dalla cache ${fmt(u.cacheReadTokens)}`
-    : undefined;
   return (
     <TopBarSlot>
-      <span role="status" aria-live="polite" title={tokens} className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <span role="status" aria-live="polite" className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
         {working ? <Spinner label={STATUS_LABEL[s.status].short} /> : <span className={`h-1.5 w-1.5 rounded-full ${DOT[s.status]}`} aria-hidden />}
         {STATUS_LABEL[s.status].short}
       </span>

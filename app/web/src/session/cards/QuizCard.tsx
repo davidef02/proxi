@@ -23,7 +23,7 @@ export function QuizCard({ item }: { item: QuizItem }) {
   const chosen = new Set(result.selected);
   return (
     <section className="rounded-lg border border-hairline bg-card p-4">
-      <div className="mb-2 flex items-center justify-between text-[11px] uppercase tracking-wider text-muted-foreground">
+      <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
         <span>{KIND_LABEL[input.kind]}</span>
         <span className={result.dontKnow ? "" : result.correct ? "text-good" : "text-bad"}>{result.dontKnow ? "Non lo so" : result.correct ? "Corretta" : "Non corretta"}</span>
       </div>

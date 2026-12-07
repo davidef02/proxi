@@ -26,16 +26,73 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export function TurnError({
+  sessionId,
+  status,
+  retryable,
+  lastError,
+}: {
+  sessionId: string;
+  status: SessionStatus;
+  retryable?: boolean;
+  lastError?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  if (status !== "error" && !retryable) return null;
+
+  const text = lastError ?? "Il turno precedente non è andato a buon fine.";
+  const retry = async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await api.retry(sessionId);
+    } catch (e) {
+      setFailure((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div
+        role="alert"
+        className="mb-2 flex items-center justify-between gap-2 rounded-md border border-bad/30 bg-bad/10 px-3 py-1.5 text-xs text-bad"
+      >
+        <span className="truncate" title={text}>
+          {text}
+        </span>
+        {retryable && (
+          <button
+            type="button"
+            data-testid="composer-retry-button"
+            disabled={busy}
+            onClick={() => void retry()}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded border border-bad/40 bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent transition-colors"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Riprova
+          </button>
+        )}
+      </div>
+      {failure && <p className="mb-2 text-xs text-bad">{failure}</p>}
+    </>
+  );
+}
+
 export function Composer({
   sessionId,
   status,
   placeholder,
   retryable,
+  lastError,
 }: {
   sessionId: string;
   status: SessionStatus;
   placeholder?: string;
   retryable?: boolean;
+  lastError?: string;
 }) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<File[]>([]);
@@ -49,18 +106,6 @@ export function Composer({
   const enabled = (status === "idle" || status === "error") && !busy;
   const working = status === "running" || status === "starting";
   const hasContent = !!text.trim() || attachments.length > 0;
-
-  const retry = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.retry(sessionId);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const dictation = useDictation({
     onTranscribed: (speech) => {
@@ -220,21 +265,7 @@ export function Composer({
           </div>
         )}
 
-        {retryable && (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-bad/30 bg-bad/10 px-3 py-1.5 text-xs text-bad">
-            <span className="truncate">Il turno precedente non è andato a buon fine.</span>
-            <button
-              type="button"
-              data-testid="composer-retry-button"
-              disabled={busy}
-              onClick={() => void retry()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded border border-bad/40 bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent transition-colors"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Riprova
-            </button>
-          </div>
-        )}
+        <TurnError sessionId={sessionId} status={status} retryable={retryable} lastError={lastError} />
 
         {attachments.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5 border-b border-border/60 pb-2">

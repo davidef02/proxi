@@ -247,13 +247,14 @@ test("image zoom: the Chiudi button is legible (icon >= 3:1 on its own surface) 
   expect(failures).toEqual([]);
 });
 
-test("session top bar: no h1, status with token tooltip, Piano/Esercizi, Interrompi; no token text, no Chiudi", async ({ page }) => {
+test("session top bar: no h1, status without token tooltip, Piano/Esercizi, Interrompi; no token text, no Chiudi", async ({ page }) => {
   await freshSession(page);
   const bar = page.locator("header.topbar");
   expect((await bar.boundingBox())!.height).toBe(36);
   await expect(bar.locator("h1")).toHaveCount(0);
   const status = bar.locator('span[role="status"][aria-live="polite"]');
-  await expect(status).toHaveAttribute("title", /^Token di questa sessione · \d+ turni · nuovi [\d.]+ · in uscita [\d.]+ · dalla cache [\d.]+$/);
+  await expect(status).toBeVisible();
+  await expect(status).not.toHaveAttribute("title", /.*/);
   await expect(bar.getByRole("button", { name: "Piano", exact: true })).toBeVisible();
   await expect(bar.getByRole("button", { name: /^Esercizi/ })).toBeVisible();
   await expect(bar.getByRole("button", { name: "Chiudi", exact: true })).toHaveCount(0);

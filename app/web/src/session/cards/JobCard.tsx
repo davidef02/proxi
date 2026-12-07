@@ -89,7 +89,7 @@ function Demo({ title, html, notes }: { title: string; html: string; notes?: str
   }, []);
   return (
     <figure className={`${frame} overflow-hidden`}>
-      <figcaption className="border-b border-hairline px-3 py-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">Demo · {title}</figcaption>
+      <figcaption className="border-b border-hairline px-3 py-1.5 text-[11px] text-muted-foreground">Demo · {title}</figcaption>
       <iframe ref={ref} title={`Demo: ${title}`} sandbox="allow-scripts" srcDoc={cspDoc(demoSrcDoc(html))} style={{ height }} className="block w-full border-0 bg-white" />
       {(notes || error) && (
         <div className="space-y-1 border-t border-hairline px-3 py-2 text-xs">
@@ -106,7 +106,7 @@ function Research({ job, brief, sources }: { job: JobRecord; brief: string; sour
     <details className={`${frame} group`}>
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-muted-foreground hover:text-foreground">
         <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
-        <span className="uppercase tracking-wider">Ricerca</span>
+        <span>Ricerca</span>
         <span className="min-w-0 flex-1 truncate font-prose text-sm text-foreground">{job.title.replace(/^Ricerca:\s*/, "")}</span>
         <span className="shrink-0">{sources.length} font{sources.length === 1 ? "e" : "i"}</span>
       </summary>
@@ -134,7 +134,7 @@ export function JobCard({ job }: { job: JobRecord }) {
     return (
       <div className={`${frame} flex items-center gap-2 px-3 py-2 text-xs`}>
         <Spinner label={`${label} in corso`} />
-        <span className="uppercase tracking-wider text-muted-foreground">{label}</span>
+        <span className="text-muted-foreground">{label}</span>
         <span className="min-w-0 truncate font-prose text-sm">{job.title.replace(/^[^:]+:\s*/, "")}</span>
         {job.activity && <span className="ml-auto min-w-0 truncate text-muted-foreground">{job.activity}</span>}
       </div>
@@ -142,7 +142,7 @@ export function JobCard({ job }: { job: JobRecord }) {
   if (job.status === "error" || job.status === "cancelled" || !job.result)
     return (
       <p className="text-xs text-muted-foreground">
-        <span className="uppercase tracking-wider">{label}</span> · {job.title}
+        <span>{label}</span> · {job.title}
         <span className={job.status === "cancelled" ? "" : "text-bad"}> · {job.status === "cancelled" ? "annullata" : (job.error ?? "non riuscita")}</span>
       </p>
     );

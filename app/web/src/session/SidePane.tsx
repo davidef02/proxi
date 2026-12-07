@@ -32,7 +32,7 @@ export function SidePane({ session, tab, onClose }: { session: SessionState; tab
   const source = useMemo(() => (plan ? planSource(plan.dag, plan.nodeStatus, palette) : ""), [plan, palette]);
   return (
     <div className="flex h-full min-h-0 flex-col border-l border-hairline bg-background">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-hairline px-4 text-[11px] uppercase tracking-wider text-muted-foreground">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-hairline px-4 text-[11px] text-muted-foreground">
         <h2>{TAB_LABEL[tab]}</h2>
         <button type="button" aria-label="Chiudi il pannello" className="rounded p-1 hover:bg-accent hover:text-foreground" onClick={onClose}>
           <X className="h-3.5 w-3.5" />
