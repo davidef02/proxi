@@ -223,7 +223,7 @@ export function ExercisePage({ course, exercise, sessionId }: { course: string; 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="exercise-page">
       <TopBarSlot>
-        {info.final && <span className="rounded border border-warn/60 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-warn">esercizio finale</span>}
+        {info.final && <span className="rounded border border-warn/60 px-1.5 py-0.5 text-[10px] text-warn">Esercizio finale</span>}
         <span className="text-xs text-muted-foreground" data-testid="save-state">{SAVE_LABEL[saveState]}</span>
         <button type="button" className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground" onClick={() => void api.openExercise(course, exercise).catch((e) => setError(msg(e)))}>
           Apri in VS Code
@@ -242,7 +242,7 @@ export function ExercisePage({ course, exercise, sessionId }: { course: string; 
           </div>
           {hints.length > 0 && (
             <section className="mt-8 border-t border-hairline pt-4" data-testid="hints">
-              <h2 className="mb-2 text-[11px] uppercase tracking-wider text-muted-foreground">Suggerimenti</h2>
+              <h2 className="mb-2 text-[11px] text-muted-foreground">Suggerimenti</h2>
               <ol className="space-y-3">
                 {hints.slice(0, shown).map((h, i) => (
                   <li key={i} className="rounded-md border border-hairline bg-card p-3 font-prose text-sm">
@@ -285,7 +285,7 @@ export function ExercisePage({ course, exercise, sessionId }: { course: string; 
             <CodeEditor key={`${active}:${readOnly}`} path={active} value={files[active] ?? ""} readOnly={readOnly} onChange={(v) => edit(active, v)} />
           </div>
           <div className="min-h-0 flex-[2] overflow-y-auto border-t border-hairline bg-card/40 px-4 py-3" data-testid="console">
-            <h2 className="mb-2 text-[11px] uppercase tracking-wider text-muted-foreground">Test</h2>
+            <h2 className="mb-2 text-[11px] text-muted-foreground">Test</h2>
             {result ? <Results r={result} /> : <p className="text-xs text-muted-foreground">Premi «Esegui test» (Ctrl/Cmd + Invio): i test sono traguardi da raggiungere in ordine.</p>}
           </div>
         </section>

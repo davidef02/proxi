@@ -21,7 +21,7 @@ function Window({ label, w }: { label: string; w?: QuotaWindow }) {
   const foot = resets(w.resetsAt);
   return (
     <div className="min-w-0">
-      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="text-[10px] text-muted-foreground">{label}</div>
       <div className={`mb-1.5 mt-0.5 text-[22px] leading-tight tabular-nums ${text}`}>{pct}%</div>
       <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-border">
         <span data-quota-fill className={`absolute inset-y-0 left-0 ${fill}`} style={{ width: `${Math.min(100, pct)}%` }} />

@@ -1,4 +1,4 @@
-import { AlertTriangle, Calculator, CheckCircle2, GitFork, Sparkles } from "lucide-react";
+import { AlertTriangle, Calculator, GitFork } from "lucide-react";
 import type { PedagogicalTier, SintesiDocument, SintesiNode, SintesiMisconception } from "../../../shared/protocol.ts";
 import { Mermaid } from "../session/Mermaid.tsx";
 import { Rich } from "./NodeView.tsx";
@@ -23,14 +23,13 @@ const TIER_META: Record<PedagogicalTier, { label: string; badgeCls: string; bord
 
 function SintesiNodeCard({ node }: { node: SintesiNode }) {
   const meta = TIER_META[node.tier] ?? TIER_META["unconditional-truth"];
-  const numStr = String(node.number).padStart(2, "0");
 
   return (
     <article className={`rounded-lg border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs ${meta.borderCls}`}>
       <header className="mb-2 flex items-start justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <span className="font-mono text-xs tracking-wider text-[var(--muted-foreground)] uppercase">
-            Nodo {numStr}
+          <span className="font-mono text-xs text-[var(--muted-foreground)]">
+            Nodo {node.number}
           </span>
           <h3 className="font-ui text-base font-medium text-[var(--foreground)]">{node.title}</h3>
         </div>
@@ -69,9 +68,6 @@ function SintesiNodeCard({ node }: { node: SintesiNode }) {
 }
 
 export function ReferenceView({ doc }: { doc: SintesiDocument }) {
-  const truths = doc.nodes.filter((n: SintesiNode) => n.tier === "unconditional-truth" || n.tier === "axiom");
-  const derivations = doc.nodes.filter((n: SintesiNode) => n.tier === "derivation");
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -86,34 +82,17 @@ export function ReferenceView({ doc }: { doc: SintesiDocument }) {
             </span>
           )}
         </div>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-[var(--foreground)]">
+        <h1 className="mt-2 text-2xl font-bold text-[var(--foreground)]">
           {doc.title}
         </h1>
         <p className="mt-1 text-sm text-[var(--muted-foreground)]">
           Sintesi rapida per il ripasso: concetti chiave, derivazioni, grafo ed errori emersi.
         </p>
-
-        <div className="mt-4 flex flex-wrap gap-4 text-xs text-[var(--muted-foreground)]">
-          <span className="inline-flex items-center gap-1">
-            <CheckCircle2 size={13} className="text-[var(--truth)]" />
-            <strong className="text-[var(--foreground)]">{truths.length}</strong> verità / assiomi
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <Sparkles size={13} className="text-[var(--derive)]" />
-            <strong className="text-[var(--foreground)]">{derivations.length}</strong> derivazioni
-          </span>
-          {doc.formulas.length > 0 && (
-            <span className="inline-flex items-center gap-1">
-              <Calculator size={13} className="text-[var(--brand)]" />
-              <strong className="text-[var(--foreground)]">{doc.formulas.length}</strong> formule
-            </span>
-          )}
-        </div>
       </header>
 
       {/* Conceptual Nodes */}
       <section aria-labelledby="section-nodes" className="space-y-3">
-        <h2 id="section-nodes" className="text-sm font-semibold tracking-wide text-[var(--foreground)] uppercase">
+        <h2 id="section-nodes" className="text-sm font-semibold text-[var(--muted-foreground)]">
           Nodi concettuali ({doc.nodes.length})
         </h2>
         <div className="space-y-3">
@@ -126,7 +105,7 @@ export function ReferenceView({ doc }: { doc: SintesiDocument }) {
       {/* Dependency DAG */}
       {doc.initialDag && (
         <section aria-labelledby="section-dag" className="space-y-2">
-          <h2 id="section-dag" className="flex items-center gap-2 text-sm font-semibold tracking-wide text-[var(--foreground)] uppercase">
+          <h2 id="section-dag" className="flex items-center gap-2 text-sm font-semibold text-[var(--muted-foreground)]">
             <GitFork size={15} /> Grafo delle dipendenze
           </h2>
           <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)] p-4">
@@ -138,8 +117,8 @@ export function ReferenceView({ doc }: { doc: SintesiDocument }) {
       {/* Misconceptions from Learning Record */}
       {doc.misconceptions.length > 0 && (
         <section aria-labelledby="section-misconceptions" className="space-y-2">
-          <h2 id="section-misconceptions" className="flex items-center gap-2 text-sm font-semibold tracking-wide text-[var(--warn)] uppercase">
-            <AlertTriangle size={15} /> Errori e dubbi emersi nella sessione ({doc.misconceptions.length})
+          <h2 id="section-misconceptions" className="flex items-center gap-2 text-sm font-semibold text-[var(--muted-foreground)]">
+            <AlertTriangle size={15} className="text-[var(--warn)]" /> Errori e dubbi emersi nella sessione ({doc.misconceptions.length})
           </h2>
           <div className="rounded-lg border-l-4 border-l-[var(--warn)] border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
             <ul className="list-disc pl-5 space-y-1.5 text-xs text-[var(--foreground)]/90">
@@ -157,7 +136,7 @@ export function ReferenceView({ doc }: { doc: SintesiDocument }) {
       {/* Formula Inventory */}
       {doc.formulas.length > 0 && (
         <section aria-labelledby="section-formulas" className="space-y-2">
-          <h2 id="section-formulas" className="flex items-center gap-2 text-sm font-semibold tracking-wide text-[var(--foreground)] uppercase">
+          <h2 id="section-formulas" className="flex items-center gap-2 text-sm font-semibold text-[var(--muted-foreground)]">
             <Calculator size={15} /> Inventario formule ({doc.formulas.length})
           </h2>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

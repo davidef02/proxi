@@ -387,7 +387,7 @@
 .node-rich .node-card.tier-derivation { border-left: 4px solid var(--derive); }
 .node-rich .node-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.5rem; }
 .node-rich .node-card-title-group { display: flex; flex-direction: column; gap: 0.2rem; }
-.node-rich .node-card-num { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.05em; }
+.node-rich .node-card-num { font-family: var(--font-mono); font-size: 0.7rem; color: var(--muted-foreground); }
 .node-rich .node-card-title { font-size: 1rem; margin: 0; font-weight: 600; color: var(--foreground); }
 .node-rich .badge { font-size: 0.7rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 4px; white-space: nowrap; }
 .node-rich .badge-truth { background: color-mix(in srgb, var(--truth) 15%, transparent); color: var(--truth); border: 1px solid color-mix(in srgb, var(--truth) 30%, transparent); }
