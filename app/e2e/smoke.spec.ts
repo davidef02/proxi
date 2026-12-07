@@ -23,7 +23,8 @@ test("sidebar, course page, primary action opens a session that asks the Anki qu
 
 test("a new course starts a plan session from the sidebar", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Nuovo corso" }).click();
+  await page.getByRole("button", { name: "Crea corso o lezione singola" }).click();
+  await page.getByRole("menuitem", { name: "Nuovo corso" }).click();
   await page.getByLabel("Titolo del corso").fill("Rust base");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/s\//);
@@ -67,7 +68,8 @@ test("the primary action twice from the course page lands in the same session", 
 
 test("a new course whose title collides with an existing slug opens that course", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Nuovo corso" }).click();
+  await page.getByRole("button", { name: "Crea corso o lezione singola" }).click();
+  await page.getByRole("menuitem", { name: "Nuovo corso" }).click();
   await page.getByLabel("Titolo del corso").fill("Demo");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/c\/demo$/);
