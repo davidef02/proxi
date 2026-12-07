@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { copyText, setChrome, setZoom } from "../web/src/desktop.ts";
+import { copyText, setChrome, setZoom, windowControlsSide } from "../web/src/desktop.ts";
 import { type ChromePayload } from "../web/src/palettes.ts";
 
 const here = import.meta.dirname;
@@ -188,6 +188,34 @@ test("setZoom(2.5) sends { zoom: 2.5 } unclamped to the shell command", async ()
   assert.equal(calls.length, 1);
   assert.equal(calls[0].cmd, "set_zoom");
   assert.deepEqual(calls[0].args, { zoom: 2.5 });
+});
+
+function setUserAgent(userAgent: string): void {
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent }, configurable: true, writable: true });
+}
+
+test("windowControlsSide: Tauri on macOS → left", () => {
+  setWindow(tauriWindow());
+  setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+  assert.equal(windowControlsSide(), "left");
+});
+
+test("windowControlsSide: Tauri on Windows → right", () => {
+  setWindow(tauriWindow());
+  setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0");
+  assert.equal(windowControlsSide(), "right");
+});
+
+test("windowControlsSide: Tauri on Linux → right", () => {
+  setWindow(tauriWindow());
+  setUserAgent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+  assert.equal(windowControlsSide(), "right");
+});
+
+test("windowControlsSide: plain browser on a Mac → right", () => {
+  setWindow(browserWindow());
+  setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+  assert.equal(windowControlsSide(), "right");
 });
 
 // Source pins

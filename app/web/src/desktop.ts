@@ -13,6 +13,13 @@ declare global {
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** Side of the native window buttons in the top bar: "left" for the macOS traffic lights (Tauri overlay
+ *  title bar), "right" for the Windows/Linux controls overlay and plain browsers. */
+export function windowControlsSide(): "left" | "right" {
+  if (!isTauri() || typeof navigator === "undefined") return "right";
+  return /Macintosh|Mac OS X/.test(navigator.userAgent) ? "left" : "right";
+}
+
 export async function openExternal(url: string): Promise<void> {
   if (isTauri()) {
     await (await import("@tauri-apps/plugin-opener")).openUrl(url);

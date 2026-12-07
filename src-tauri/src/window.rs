@@ -18,6 +18,31 @@ pub const MIN_ZOOM: f64 = 0.5;
 pub const MAX_ZOOM: f64 = 3.0;
 /// Title bar overlay height: the app's top bar is h-9 = 36px (app/web/src/shell/Shell.tsx).
 pub const OVERLAY_HEIGHT: u32 = 36;
+/// Native traffic-light inset on macOS (logical px), centred on the 36px top bar.
+pub const TRAFFIC_LIGHTS: (f64, f64) = (14.0, 18.0);
+
+/// Per-OS window chrome. macOS keeps native decorations under an overlay title bar with the
+/// traffic lights in the top-bar row; Windows/Linux are undecorated and use the
+/// window-controls-overlay plugin for their buttons.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowSetup {
+    pub decorations: bool,
+    /// TitleBarStyle::Overlay + hidden title (macOS only).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub overlay_title_bar: bool,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub traffic_lights: Option<(f64, f64)>,
+    /// enable/update the window-controls-overlay plugin.
+    pub controls_overlay_plugin: bool,
+}
+
+pub fn window_setup(os: &str) -> WindowSetup {
+    if os == "macos" {
+        WindowSetup { decorations: true, overlay_title_bar: true, traffic_lights: Some(TRAFFIC_LIGHTS), controls_overlay_plugin: false }
+    } else {
+        WindowSetup { decorations: false, overlay_title_bar: false, traffic_lights: None, controls_overlay_plugin: true }
+    }
+}
 
 /// A pair of background and symbol colors for native titlebar overlay and window background.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -678,5 +703,40 @@ mod tests {
         assert_eq!(content, expected);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_window_setup_macos() {
+        let setup = window_setup("macos");
+        assert_eq!(
+            setup,
+            WindowSetup {
+                decorations: true,
+                overlay_title_bar: true,
+                traffic_lights: Some(TRAFFIC_LIGHTS),
+                controls_overlay_plugin: false,
+            }
+        );
+        assert!(TRAFFIC_LIGHTS.1 <= OVERLAY_HEIGHT as f64);
+    }
+
+    #[test]
+    fn test_window_setup_windows_and_linux() {
+        let expected = WindowSetup {
+            decorations: false,
+            overlay_title_bar: false,
+            traffic_lights: None,
+            controls_overlay_plugin: true,
+        };
+        assert_eq!(window_setup("windows"), expected);
+        assert_eq!(window_setup("linux"), expected);
+    }
+
+    #[test]
+    fn test_window_setup_current_os() {
+        assert_eq!(
+            window_setup(std::env::consts::OS).decorations,
+            cfg!(target_os = "macos")
+        );
     }
 }

@@ -161,13 +161,15 @@ fn set_chrome(app: AppHandle, webview: Webview, chrome: serde_json::Value) -> Re
         .unwrap_or(false);
     let pair = window::resolve_chrome(&parsed, os_dark);
 
-    let _ = app.window_controls_overlay().update(
-        &webview.window(),
-        TitleBarOverlayOptions::new()
-            .color(pair.color.clone())
-            .symbol_color(pair.symbol_color.clone())
-            .height(window::OVERLAY_HEIGHT as f64),
-    );
+    if window::window_setup(std::env::consts::OS).controls_overlay_plugin {
+        let _ = app.window_controls_overlay().update(
+            &webview.window(),
+            TitleBarOverlayOptions::new()
+                .color(pair.color.clone())
+                .symbol_color(pair.symbol_color.clone())
+                .height(window::OVERLAY_HEIGHT as f64),
+        );
+    }
     if let Some(color) = hex_to_color(&pair.color) {
         let _ = webview.set_background_color(Some(color));
     }
@@ -226,6 +228,7 @@ fn main() {
         .plugin(tauri_plugin_window_controls_overlay::init())
         .invoke_handler(tauri::generate_handler![set_chrome, set_zoom])
         .setup(move |app| {
+            let win_setup = window::window_setup(std::env::consts::OS);
             // The main window cannot come from tauri.conf.json: the guard handlers only exist on
             // the builders, so it is built here directly on the backend URL with the production
             // browser arguments once start_backend reports the address.
@@ -275,7 +278,7 @@ fn main() {
             )
             .additional_browser_args(&shell::webview_browser_args())
             .title("Proxi")
-            .decorations(false)
+            .decorations(win_setup.decorations)
             .min_inner_size(1000.0, 680.0)
             .visible(false);
 
@@ -285,6 +288,16 @@ fn main() {
                 win_builder = win_builder.position(x, y).inner_size(saved.width, saved.height);
             } else {
                 win_builder = win_builder.inner_size(saved.width, saved.height);
+            }
+
+            #[cfg(target_os = "macos")]
+            {
+                if win_setup.overlay_title_bar {
+                    win_builder = win_builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+                }
+                if let Some((x, y)) = win_setup.traffic_lights {
+                    win_builder = win_builder.traffic_light_position(tauri::LogicalPosition::new(x, y));
+                }
             }
 
             let win = win_builder
@@ -320,11 +333,13 @@ fn main() {
             let os_dark = win.theme().map(|t| t == tauri::Theme::Dark).unwrap_or(false);
             let pair = window::resolve_chrome(&saved.chrome, os_dark);
 
-            let overlay_opts = TitleBarOverlayOptions::new()
-                .color(pair.color.clone())
-                .symbol_color(pair.symbol_color.clone())
-                .height(window::OVERLAY_HEIGHT as f64);
-            let _ = app.window_controls_overlay().enable(&win, overlay_opts);
+            if win_setup.controls_overlay_plugin {
+                let overlay_opts = TitleBarOverlayOptions::new()
+                    .color(pair.color.clone())
+                    .symbol_color(pair.symbol_color.clone())
+                    .height(window::OVERLAY_HEIGHT as f64);
+                let _ = app.window_controls_overlay().enable(&win, overlay_opts);
+            }
 
             let theme = match saved.chrome.mode_pref.as_ref() {
                 "dark" => Some(tauri::Theme::Dark),
@@ -400,13 +415,15 @@ fn main() {
                                         if chrome.mode_pref == "system" {
                                             let os_dark = *theme == tauri::Theme::Dark;
                                             let pair = window::resolve_chrome(&chrome, os_dark);
-                                            let _ = app.window_controls_overlay().update(
-                                                &win,
-                                                TitleBarOverlayOptions::new()
-                                                    .color(pair.color.clone())
-                                                    .symbol_color(pair.symbol_color.clone())
-                                                    .height(window::OVERLAY_HEIGHT as f64),
-                                            );
+                                            if window::window_setup(std::env::consts::OS).controls_overlay_plugin {
+                                                let _ = app.window_controls_overlay().update(
+                                                    &win,
+                                                    TitleBarOverlayOptions::new()
+                                                        .color(pair.color.clone())
+                                                        .symbol_color(pair.symbol_color.clone())
+                                                        .height(window::OVERLAY_HEIGHT as f64),
+                                                );
+                                            }
                                             if let Some(c) = hex_to_color(&pair.color) {
                                                 let _ = win.set_background_color(Some(c));
                                             }
