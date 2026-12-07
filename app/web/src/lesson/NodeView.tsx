@@ -146,7 +146,7 @@ export function NodeView({ node, number, footer, quiz = false }: { node: Cogniti
   return (
     <article id={`node-${node.nodeId}`} className={`node-card ${tier.cls} min-w-0 scroll-mt-4 [overflow-wrap:anywhere]`}>
       <header className="mb-3">
-        <p className="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground">
+        <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
           {number && <span>Nodo {number}</span>}
           <span className="node-tier">{tier.label}</span>
         </p>
@@ -159,7 +159,7 @@ export function NodeView({ node, number, footer, quiz = false }: { node: Cogniti
         <div className="node-steps mt-3 space-y-3">
           {node.steps!.map((s) => (
             <div key={s.stepId} className="node-step rounded-md border border-hairline bg-card/40 p-3">
-              <div className="mb-1.5 flex items-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground">
+              <div className="mb-1.5 flex items-center gap-2 text-[11px] text-muted-foreground">
                 <span className="font-semibold text-primary">{s.stepId}</span>
                 {s.title && <span>{s.title}</span>}
               </div>

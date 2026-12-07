@@ -17,7 +17,7 @@ export const SWITCH =
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h3 className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{title}</h3>
+      <h3 className="mb-1.5 px-1 text-[10px] font-medium text-muted-foreground">{title}</h3>
       <div className="divide-y divide-hairline rounded-lg border border-hairline bg-background/60 px-3">{children}</div>
     </section>
   );
