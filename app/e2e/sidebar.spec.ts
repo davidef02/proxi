@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AnkiStatusResponse, CourseLesson, CourseOverview } from "../shared/protocol.ts";
+import type { AnkiStatusResponse, CourseLesson, CourseOverview, JobRecord, SessionSummary } from "../shared/protocol.ts";
 
 // The sidebar reads courses and Anki stats from DataProvider: mock both so no live Anki or
 // real lesson state can change what these tests see.
@@ -267,7 +267,7 @@ test("a courses event refetches the Anki stats", async ({ page }) => {
   }
 });
 
-// Saved and in-progress standalone lessons live in their own section, never under Corsi.
+// Saved and in-progress standalone lessons fold under Corsi, never as a top-level section.
 const STANDALONE: CourseLesson[] = [
   {
     slug: "trasformata-di-fourier",
@@ -283,24 +283,203 @@ const STANDALONE: CourseLesson[] = [
   },
 ];
 
-test("sidebar renders Lezioni singole section with saved/in-progress standalone lessons and inline topic input launches a free teach session", async ({ page }) => {
+const SESSIONS: SessionSummary[] = [
+  {
+    id: "s-demo",
+    config: { kind: "teach", course: "demo", target: { mode: "planned", title: "Il primo passo" } },
+    title: "Il primo passo",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    status: "idle",
+    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, turns: 1 },
+  },
+];
+
+const RUNNING_JOB: JobRecord = {
+  id: "job-1",
+  kind: "research",
+  title: "Ricerca: Fourier",
+  model: "haiku",
+  status: "running",
+  activity: "cerca fonti",
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+  costUsd: 0,
+};
+
+test("sidebar section order, Attività visibility, and plain sentence-case headings", async ({ page }) => {
   await mockSidebar(page, ANKI_ONLINE);
-  await page.route("**/api/standalone-lessons", (route) => route.fulfill({ json: STANDALONE }));
-  // let the server create the session, but keep the request body to check what the sidebar sent
-  let body: unknown;
+  await page.route("**/api/sessions", (route) =>
+    route.request().method() === "GET" ? route.fulfill({ json: SESSIONS }) : route.continue(),
+  );
+  let jobs: JobRecord[] = [];
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs }));
+
+  await page.goto("/#/");
+  const aside = nav(page);
+  await expect(aside.getByRole("heading", { name: "Corsi" })).toBeVisible();
+  await expect(aside.getByRole("heading", { name: "Sessioni" })).toBeVisible();
+  await expect(aside.getByRole("heading", { name: "Attività" })).toHaveCount(0);
+
+  const orderedWithoutJobs = await aside.evaluate((el) => {
+    const els = [
+      el.querySelector('a[href="#/"]'),
+      ...el.querySelectorAll("h2"),
+      el.querySelector('button[aria-label="Impostazioni"]'),
+    ].filter((n): n is Element => Boolean(n));
+    return els.map((n) => n.textContent?.trim());
+  });
+  expect(orderedWithoutJobs).toEqual(["Mappa", "Corsi", "Sessioni", "Impostazioni"]);
+
+  // Running or recent job brings Attività between Sessioni and Impostazioni.
+  jobs = [RUNNING_JOB];
+  await page.reload();
+  await expect(aside.getByRole("heading", { name: "Attività" })).toBeVisible();
+
+  const orderedWithJobs = await aside.evaluate((el) => {
+    const els = [
+      el.querySelector('a[href="#/"]'),
+      ...el.querySelectorAll("h2"),
+      el.querySelector('button[aria-label="Impostazioni"]'),
+    ].filter((n): n is Element => Boolean(n));
+    return els.map((n) => ({
+      text: n.textContent?.trim(),
+      top: Math.round(n.getBoundingClientRect().top),
+    }));
+  });
+  expect(orderedWithJobs.map((x) => x.text)).toEqual(["Mappa", "Corsi", "Sessioni", "Attività", "Impostazioni"]);
+  for (let i = 1; i < orderedWithJobs.length; i++) {
+    expect(orderedWithJobs[i].top).toBeGreaterThan(orderedWithJobs[i - 1].top);
+  }
+
+  // Recent finished job (< 90s) keeps Attività visible; stale job (> 90s) hides it.
+  jobs = [{ ...RUNNING_JOB, status: "done", updatedAt: new Date(Date.now() - 10_000).toISOString() }];
+  await page.reload();
+  await expect(aside.getByRole("heading", { name: "Attività" })).toBeVisible();
+
+  jobs = [{ ...RUNNING_JOB, status: "done", updatedAt: new Date(Date.now() - 120_000).toISOString() }];
+  await page.reload();
+  await expect(aside.getByRole("heading", { name: "Attività" })).toHaveCount(0);
+
+  const headingStyles = await aside.locator("h2").evaluateAll((hs) =>
+    hs.map((h) => {
+      const s = getComputedStyle(h);
+      return { textTransform: s.textTransform, letterSpacing: s.letterSpacing };
+    }),
+  );
+  for (const s of headingStyles) {
+    expect(s.textTransform).not.toBe("uppercase");
+    expect(s.letterSpacing).toBe("normal");
+  }
+});
+
+test("sidebar + menu creates a course or standalone lesson and dismisses on Esc and outside click", async ({ page }) => {
+  await mockSidebar(page, ANKI_ONLINE);
+  let lastSessionBody: unknown;
   await page.route("**/api/sessions", (route) => {
-    if (route.request().method() === "POST") body = route.request().postDataJSON();
+    if (route.request().method() === "POST") lastSessionBody = route.request().postDataJSON();
     return route.continue();
   });
 
   await page.goto("/#/");
-  await expect(nav(page).getByRole("heading", { name: "Lezioni singole" })).toBeVisible();
-  // the container is a reserved name: it never shows up in the structured course list
-  await expect(nav(page).locator('a[href="#/c/lezioni-singole"]')).toHaveCount(0);
+  const aside = nav(page);
+  const plus = aside.getByRole("button", { name: "Crea corso o lezione singola" });
 
-  const section = nav(page).getByTestId("standalone-lessons-section");
+  // Open menu, verify exact items, Esc closes it.
+  await plus.click();
+  const menu = aside.getByRole("menu", { name: "Crea" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem")).toHaveText(["Nuovo corso", "Nuova lezione singola"]);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  // Outside click closes menu.
+  await plus.click();
+  await expect(menu).toBeVisible();
+  await aside.getByRole("link", { name: "Mappa" }).click();
+  await expect(menu).toHaveCount(0);
+
+  // Esc inside inline course field closes it.
+  await plus.click();
+  await menu.getByRole("menuitem", { name: "Nuovo corso" }).click();
+  const courseInput = aside.getByLabel("Titolo del corso");
+  await expect(courseInput).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(courseInput).toHaveCount(0);
+
+  // Choosing "Nuovo corso", typing a title and Enter starts a plan session.
+  await plus.click();
+  await menu.getByRole("menuitem", { name: "Nuovo corso" }).click();
+  await courseInput.fill("Analisi Uno");
+  await courseInput.press("Enter");
+  await expect(page).toHaveURL(/#\/s\//);
+  await expect.poll(() => lastSessionBody).toEqual({
+    kind: "plan",
+    course: "analisi-uno",
+    chapterTitle: "Analisi Uno",
+  });
+
+  // Choosing "Nuova lezione singola": Esc closes field; typing topic and Enter starts a free teach session.
+  await plus.click();
+  await menu.getByRole("menuitem", { name: "Nuova lezione singola" }).click();
+  const topicInput = aside.getByLabel("Argomento della lezione singola");
+  await expect(topicInput).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(topicInput).toHaveCount(0);
+
+  await plus.click();
+  await menu.getByRole("menuitem", { name: "Nuova lezione singola" }).click();
+  await topicInput.fill("Teorema di Bayes");
+  await topicInput.press("Enter");
+  await expect(page).toHaveURL(/#\/s\//);
+  await expect.poll(() => lastSessionBody).toEqual({
+    kind: "teach",
+    course: "lezioni-singole",
+    target: { mode: "free" },
+    note: "Teorema di Bayes",
+  });
+});
+
+test("sidebar folds Lezioni singole (<n>) at the end of Corsi and hides it when empty", async ({ page }) => {
+  await mockSidebar(page, ANKI_ONLINE);
+  await page.route("**/api/sessions", (route) =>
+    route.request().method() === "GET" ? route.fulfill({ json: SESSIONS }) : route.continue(),
+  );
+  let standalone: CourseLesson[] = STANDALONE;
+  await page.route("**/api/standalone-lessons", (route) => route.fulfill({ json: standalone }));
+
+  await page.goto("/#/");
+  const aside = nav(page);
+  await expect(aside.getByRole("heading", { name: "Lezioni singole" })).toHaveCount(0);
+  // the container is a reserved name: it never shows up in the structured course list
+  await expect(aside.locator('a[href="#/c/lezioni-singole"]')).toHaveCount(0);
+
+  const section = aside.getByTestId("standalone-lessons-section");
+  await expect(section).toBeVisible();
+  await expect(section).not.toHaveAttribute("open", "");
+  await expect(section.locator("summary")).toHaveText("Lezioni singole (2)");
+
+  // Placed at the end of Corsi (after the last course link and before Sessioni).
+  const placedAtEndOfCorsi = await aside.evaluate((el) => {
+    const lastCourse = el.querySelector('a[href="#/c/big"]');
+    const group = el.querySelector('[data-testid="standalone-lessons-section"]');
+    const sessionHeading = Array.from(el.querySelectorAll("h2")).find((h) => h.textContent?.trim() === "Sessioni");
+    return Boolean(
+      lastCourse &&
+        group &&
+        sessionHeading &&
+        (lastCourse.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        (group.compareDocumentPosition(sessionHeading) & Node.DOCUMENT_POSITION_FOLLOWING),
+    );
+  });
+  expect(placedAtEndOfCorsi).toBe(true);
+
   const fourier = section.locator('a[href="#/l/courses%2Flezioni-singole%2Flessons%2F0001-trasformata-di-fourier.html"]');
   const entropy = section.locator('a[href="#/l/courses%2Flezioni-singole%2Flessons%2F0002-entropia-di-shannon.html"]');
+  await expect(fourier).toBeHidden();
+
+  await section.locator("summary").click();
+  await expect(section).toHaveAttribute("open", "");
   await expect(fourier).toBeVisible();
   await expect(entropy).toBeVisible();
 
@@ -312,17 +491,13 @@ test("sidebar renders Lezioni singole section with saved/in-progress standalone 
   await expect(progressDot).toHaveClass(/bg-warn/);
   await expect(progressDot).toHaveClass(/animate-pulse/);
 
-  const input = section.getByLabel("Argomento della lezione singola");
-  await input.fill("Teorema di Bayes");
-  await input.press("Enter");
+  await fourier.click();
+  await expect(page).toHaveURL(/#\/l\/courses%2Flezioni-singole%2Flessons%2F0001-trasformata-di-fourier\.html$/);
 
-  await expect(page).toHaveURL(/#\/s\//);
-  await expect.poll(() => body).toEqual({
-    kind: "teach",
-    course: "lezioni-singole",
-    target: { mode: "free" },
-    note: "Teorema di Bayes",
-  });
+  // Absent when there are no standalone lessons.
+  standalone = [];
+  await page.reload();
+  await expect(aside.getByTestId("standalone-lessons-section")).toHaveCount(0);
 });
 
 test("a slow, older Anki reply never overwrites a newer one", async ({ page }) => {

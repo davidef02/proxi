@@ -19,7 +19,7 @@ export function ActivityDock() {
   if (!shown.length) return null;
   return (
     <section aria-label="Attività" className="border-t border-hairline px-3 py-2">
-      <h2 className="mb-1 px-1 text-[11px] uppercase tracking-wider text-muted-foreground">Attività</h2>
+      <h2 className="mb-1 px-1 text-[11px] font-medium text-muted-foreground">Attività</h2>
       <ul className="space-y-0.5">
         {shown.map((j) => (
           <li key={j.id} className="group flex items-start gap-2 rounded px-1 py-1 hover:bg-accent/60">

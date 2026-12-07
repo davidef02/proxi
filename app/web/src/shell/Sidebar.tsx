@@ -1,6 +1,7 @@
-import { CircleX, Map as MapIcon, Plus, Settings, Trash2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { ChevronRight, CircleX, Map as MapIcon, Plus, Settings, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api.ts";
+import { usePopoverDismiss } from "../map/dismiss.ts";
 import { navigate, lessonHref, useRoute } from "../router.ts";
 import type { SessionStatus } from "../../../shared/protocol.ts";
 import { ActivityDock } from "./ActivityDock.tsx";
@@ -9,12 +10,12 @@ import { useData } from "./data.tsx";
 import { relTime, slugify, startSession } from "./start.ts";
 
 const DOT: Partial<Record<SessionStatus, string>> = { waiting: "bg-warn", idle: "bg-warn", error: "bg-bad", closed: "bg-muted-foreground/40", starting: "bg-info" };
-const heading = "px-3 pb-1 pt-4 text-[11px] uppercase tracking-wider text-muted-foreground";
+const headingText = "text-[11px] font-medium text-muted-foreground";
+const heading = `px-3 pb-1 pt-4 ${headingText}`;
 const item = (active: boolean) =>
   `flex w-full items-center gap-2 rounded px-3 py-1.5 text-left text-xs hover:bg-accent/60 ${active ? "bg-accent text-foreground" : "text-foreground/85"}`;
 
-function NewCourse() {
-  const [open, setOpen] = useState(false);
+function NewCourse({ onClose }: { onClose(): void }) {
   const [title, setTitle] = useState("");
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -25,7 +26,7 @@ function NewCourse() {
     const slug = slugify(title);
     if (!slug) return setErr("Usa almeno una lettera o un numero nel titolo.");
     if (slug === "lezioni-singole") return setErr("Nome riservato alle lezioni singole.");
-    const close = () => { setOpen(false); setTitle(""); };
+    const close = () => { setTitle(""); onClose(); };
     if (courses?.some((c) => c.slug === slug)) { close(); return navigate("/c/" + slug); } // already exists: open it
     setBusy(true);
     try {
@@ -37,20 +38,14 @@ function NewCourse() {
       setBusy(false);
     }
   }
-  if (!open)
-    return (
-      <button type="button" onClick={() => setOpen(true)} className={`${item(false)} text-muted-foreground`}>
-        <Plus size={13} /> Nuovo corso
-      </button>
-    );
   return (
     <form onSubmit={submit} className="px-1 py-1">
       <input
         autoFocus
         value={title}
         onChange={(e) => { setTitle(e.target.value); setErr(undefined); }}
-        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
-        onBlur={() => !title && !busy && setOpen(false)}
+        onKeyDown={(e) => e.key === "Escape" && onClose()}
+        onBlur={() => !title && !busy && onClose()}
         disabled={busy}
         placeholder="Titolo del corso, poi Invio"
         aria-label="Titolo del corso"
@@ -62,7 +57,7 @@ function NewCourse() {
 }
 
 /** Quick-start: a topic in, a free teach session out. No dialog; the topic is also the session title. */
-function NewStandaloneLesson() {
+function NewStandaloneLesson({ onClose }: { onClose(): void }) {
   const [topic, setTopic] = useState("");
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -76,6 +71,7 @@ function NewStandaloneLesson() {
     try {
       await startSession({ kind: "teach", course: "lezioni-singole", target: { mode: "free" }, note: trimmed.slice(0, 5000) });
       setTopic("");
+      onClose();
     } catch (x) {
       setErr(x instanceof Error ? x.message : String(x));
     } finally {
@@ -85,8 +81,11 @@ function NewStandaloneLesson() {
   return (
     <form onSubmit={submit} className="px-1 py-1">
       <input
+        autoFocus
         value={topic}
         onChange={(e) => { setTopic(e.target.value); setErr(undefined); }}
+        onKeyDown={(e) => e.key === "Escape" && onClose()}
+        onBlur={() => !topic && !busy && onClose()}
         disabled={busy}
         maxLength={5000}
         placeholder="Argomento, poi Invio"
@@ -150,6 +149,11 @@ export function Sidebar({ onSettings }: { onSettings(): void }) {
   const route = useRoute();
   const { courses, standaloneLessons, sessions, updateStatus, ankiByCourse } = useData();
   const [menu, setMenu] = useState<MenuTarget>();
+  const [creating, setCreating] = useState<"course" | "standalone" | null>(null);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuRef = useRef<HTMLDivElement>(null);
+  const closeCreateMenu = useCallback(() => setCreateMenuOpen(false), []);
+  usePopoverDismiss(createMenuRef, createMenuOpen, closeCreateMenu);
   return (
     <aside aria-label="Navigazione" className="flex h-full w-[248px] shrink-0 flex-col border-r border-hairline bg-background">
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-2">
@@ -157,7 +161,49 @@ export function Sidebar({ onSettings }: { onSettings(): void }) {
           <MapIcon size={13} /> Mappa
         </a>
 
-        <h2 className={heading}>Corsi</h2>
+        <div className="flex items-center justify-between px-3 pb-1 pt-4">
+          <h2 className={headingText}>Corsi</h2>
+          <div ref={createMenuRef} className="relative">
+            <button
+              type="button"
+              aria-label="Crea corso o lezione singola"
+              title="Crea corso o lezione singola"
+              aria-haspopup="menu"
+              aria-expanded={createMenuOpen}
+              onClick={() => setCreateMenuOpen((o) => !o)}
+              className="rounded p-0.5 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+            >
+              <Plus size={13} aria-hidden />
+            </button>
+            {createMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Crea"
+                className="absolute right-0 top-full z-50 mt-1 min-w-44 rounded-lg border border-border bg-card p-1 text-xs shadow-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  autoFocus
+                  onClick={() => { setCreateMenuOpen(false); setCreating("course"); }}
+                  className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-foreground hover:bg-accent"
+                >
+                  Nuovo corso
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setCreateMenuOpen(false); setCreating("standalone"); }}
+                  className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-foreground hover:bg-accent"
+                >
+                  Nuova lezione singola
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+        {creating === "course" && <NewCourse onClose={() => setCreating(null)} />}
+        {creating === "standalone" && <NewStandaloneLesson onClose={() => setCreating(null)} />}
         {courses?.map((c) => {
           const total = c.lessons.length;
           const done = c.lessons.filter((l) => l.lessonPath && !l.inProgress).length;
@@ -206,32 +252,36 @@ export function Sidebar({ onSettings }: { onSettings(): void }) {
             </a>
           );
         })}
-        <NewCourse />
-
-        <h2 className={heading}>Lezioni singole</h2>
-        <div data-testid="standalone-lessons-section">
-          {standaloneLessons?.map((l) => {
-            const active = route.name === "lesson" && route.path === l.lessonPath;
-            const state = l.inProgress ? "inProgress" : "done";
-            const dotCls = l.inProgress ? "bg-warn animate-pulse" : "bg-good";
-            return (
-              <a
-                key={l.slug}
-                href={lessonHref(l.lessonPath!)}
-                aria-current={active ? "page" : undefined}
-                className={item(active)}
-              >
-                <span
-                  data-standalone-state={state}
-                  title={l.inProgress ? "in corso" : "fatta"}
-                  className={`size-2 shrink-0 rounded-[1px] ${dotCls}`}
-                />
-                <span className="min-w-0 flex-1 truncate">{l.title}</span>
-              </a>
-            );
-          })}
-          <NewStandaloneLesson />
-        </div>
+        {standaloneLessons && standaloneLessons.length > 0 && (
+          <details data-testid="standalone-lessons-section" className="group mt-1">
+            <summary className="flex w-full list-none items-center gap-2 rounded px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground [&::-webkit-details-marker]:hidden">
+              <ChevronRight size={13} aria-hidden className="shrink-0 transition-transform group-open:rotate-90" />
+              <span className="min-w-0 flex-1 truncate">Lezioni singole ({standaloneLessons.length})</span>
+            </summary>
+            <div className="pl-2">
+              {standaloneLessons.map((l) => {
+                const active = route.name === "lesson" && route.path === l.lessonPath;
+                const state = l.inProgress ? "inProgress" : "done";
+                const dotCls = l.inProgress ? "bg-warn animate-pulse" : "bg-good";
+                return (
+                  <a
+                    key={l.slug}
+                    href={lessonHref(l.lessonPath!)}
+                    aria-current={active ? "page" : undefined}
+                    className={item(active)}
+                  >
+                    <span
+                      data-standalone-state={state}
+                      title={l.inProgress ? "in corso" : "fatta"}
+                      className={`size-2 shrink-0 rounded-[1px] ${dotCls}`}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{l.title}</span>
+                  </a>
+                );
+              })}
+            </div>
+          </details>
+        )}
 
         {sessions.length > 0 && <h2 className={heading}>Sessioni</h2>}
         {sessions.slice(0, 10).map((s) => {
