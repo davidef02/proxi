@@ -1,4 +1,6 @@
+import { useCallback, useState } from "react";
 import { api } from "../api.ts";
+import { findOpenSession } from "../next-action.ts";
 import { navigate } from "../router.ts";
 import type { SessionConfig } from "../../../shared/protocol.ts";
 
@@ -6,6 +8,45 @@ import type { SessionConfig } from "../../../shared/protocol.ts";
 export async function startSession(config: SessionConfig): Promise<void> {
   const { id } = await api.createSession(config);
   navigate("/s/" + id);
+}
+
+/** busy/fail state shared by a page's session-starting and review clicks; one click at a time. */
+export function useSessionStarter(): {
+  busy: boolean;
+  fail?: string;
+  run(fn: () => Promise<void>): Promise<void>;
+  go(config: SessionConfig, reuse?: boolean): Promise<void>;
+} {
+  const [busy, setBusy] = useState(false);
+  const [fail, setFail] = useState<string>();
+
+  const run = useCallback(async (fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setFail(undefined);
+    try {
+      await fn();
+    } catch (e) {
+      setFail(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy]);
+
+  const go = useCallback(
+    (config: SessionConfig, reuse = false) =>
+      run(async () => {
+        const open = reuse ? findOpenSession(await api.sessions(), config) : undefined;
+        if (open) {
+          navigate("/s/" + open.id);
+          return;
+        }
+        await startSession(config);
+      }),
+    [run],
+  );
+
+  return { busy, fail, run, go };
 }
 
 export const slugify = (s: string) =>
