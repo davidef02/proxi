@@ -268,6 +268,34 @@ test("session top bar: no h1, status without token tooltip, Piano/Esercizi, Inte
   await expect(stop).toHaveCount(0);
 });
 
+test("turn error: retryable error shown once in the composer with one Riprova", async ({ page }) => {
+  await freshSession(page);
+  const id = page.url().split("#/s/")[1];
+  await send(page, "FAKE:error");
+  await expect.poll(async () => (await (await page.request.get(`/api/sessions/${id}`)).json()).status).toBe("error");
+  const s = await (await page.request.get(`/api/sessions/${id}`)).json();
+  expect(s.retryable).toBe(true);
+  await expect(page.getByText(s.lastError, { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Riprova" })).toHaveCount(1);
+  const btn = page.locator("[data-testid=composer-retry-button]");
+  await expect(btn).toHaveCount(1);
+  await expect(page.locator("[data-testid=retry-button]")).toHaveCount(0);
+  const req = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(`/api/sessions/${id}/retry`));
+  await btn.click();
+  await req;
+});
+
+test("turn error: non-retryable error shown once without Riprova", async ({ page }) => {
+  await freshSession(page);
+  const id = page.url().split("#/s/")[1];
+  await send(page, "FAKE:auth_error");
+  await expect.poll(async () => (await (await page.request.get(`/api/sessions/${id}`)).json()).status).toBe("error");
+  const s = await (await page.request.get(`/api/sessions/${id}`)).json();
+  expect(s.retryable).toBe(false);
+  await expect(page.getByText(s.lastError, { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Riprova" })).toHaveCount(0);
+});
+
 test("sidebar menu: Chiudi sessione closes the session and keeps it listed", async ({ page }) => {
   await freshSession(page);
   const id = page.url().split("#/s/")[1];

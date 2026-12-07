@@ -236,6 +236,10 @@ async function play(scenario) {
   if (scenario === "crash") {
     process.exit(1);
   }
+  if (scenario === "auth_error") {
+    console.error("Not logged in · Please run /login");
+    process.exit(1);
+  }
   if (scenario === "stubborn") {
     // Never honours an interrupt and never reports a result: the server's watchdog has to give the turn up.
     const id = nextId("msg");
