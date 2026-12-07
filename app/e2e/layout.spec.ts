@@ -296,6 +296,103 @@ test("turn error: non-retryable error shown once without Riprova", async ({ page
   await expect(page.getByRole("button", { name: "Riprova" })).toHaveCount(0);
 });
 
+test("turn error: stays visible above a pending dock card when composer is hidden", async ({ page }) => {
+  const id = "e2e-pending-error";
+  const state = {
+    id,
+    config: { kind: "teach", course: "demo" },
+    title: "Pending error check",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:02Z",
+    status: "error",
+    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, turns: 1 },
+    retryable: true,
+    lastError: "Errore con card pendente",
+    pendingRequestId: "req-pending-1",
+    plan: null,
+    exercises: [],
+    items: [
+      {
+        id: "q-pending-1",
+        at: "2026-01-01T00:00:00Z",
+        kind: "quiz",
+        requestId: "req-pending-1",
+        displayOrder: [0, 1],
+        input: {
+          kind: "probe",
+          question: "Quanto fa 1+1?",
+          options: [{ label: "2" }, { label: "3" }],
+          explanation: "Fa 2.",
+          correctAnswer: "2",
+        },
+      },
+      {
+        id: "n-err-1",
+        at: "2026-01-01T00:00:01Z",
+        kind: "notice",
+        level: "error",
+        text: "Errore con card pendente",
+      },
+      {
+        id: "n-info-1",
+        at: "2026-01-01T00:00:02Z",
+        kind: "notice",
+        level: "info",
+        text: "Avviso informativo",
+      },
+    ],
+  };
+
+  await page.route(`**/api/sessions/${id}`, (route) => route.fulfill({ json: state }));
+  await page.addInitScript(
+    ({ sessionId, snapshot }) => {
+      const NativeEventSource = window.EventSource;
+      window.EventSource = class extends EventTarget {
+        readonly url: string;
+        readonly withCredentials: boolean;
+        readonly readyState = 1;
+        readonly CONNECTING = 0;
+        readonly OPEN = 1;
+        readonly CLOSED = 2;
+        onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
+        onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
+        onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
+        private inner: EventSource | null = null;
+        constructor(url: string | URL, init?: EventSourceInit) {
+          super();
+          const s = String(url);
+          this.url = s;
+          this.withCredentials = Boolean(init?.withCredentials);
+          if (!s.endsWith(`/api/sessions/${sessionId}/events`)) {
+            this.inner = new NativeEventSource(url, init);
+            this.inner.onopen = (ev) => this.onopen?.call(this as unknown as EventSource, ev);
+            this.inner.onmessage = (ev) => this.onmessage?.call(this as unknown as EventSource, ev);
+            this.inner.onerror = (ev) => this.onerror?.call(this as unknown as EventSource, ev);
+            return;
+          }
+          queueMicrotask(() => {
+            const ev = new MessageEvent("message", { data: JSON.stringify({ type: "snapshot", state: snapshot }) });
+            this.onmessage?.call(this as unknown as EventSource, ev);
+            this.dispatchEvent(ev);
+          });
+        }
+        close() {
+          this.inner?.close();
+        }
+      } as unknown as typeof EventSource;
+    },
+    { sessionId: id, snapshot: state },
+  );
+
+  await page.goto(`/#/s/${id}`);
+  await expect(page.getByText("Quanto fa 1+1?")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Messaggio per il docente" })).toHaveCount(0);
+  await expect(page.getByText("Errore con card pendente", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("Avviso informativo", { exact: true })).toHaveCount(1);
+  await expect(page.locator("[data-testid=composer-retry-button]")).toHaveCount(1);
+  await expect(page.locator("[data-testid=retry-button]")).toHaveCount(0);
+});
+
 test("sidebar menu: Chiudi sessione closes the session and keeps it listed", async ({ page }) => {
   await freshSession(page);
   const id = page.url().split("#/s/")[1];
