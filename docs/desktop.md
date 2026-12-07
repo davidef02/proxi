@@ -36,8 +36,12 @@ Uninstall via Windows Settings. Window position is stored in
 - Env overrides (tests): `LEARNER_REPO_ROOT`, `LEARNER_PORT`, `LEARNER_USER_DATA`, `LEARNER_CLAUDE_BIN`,
   `LEARNER_CLAUDE_BIN_ARGS`, `LEARNER_ADD_DIRS`, `LEARNER_OPEN_HASH` (e.g. `#/c/demo`: the main window opens at that
   route; used by `npm run tauri:smoke`).
-- The title bar is hidden with a 36px native overlay for the window buttons: the web shell must leave that strip
-  free and mark a drag region (`-webkit-app-region: drag`).
+- Per-OS window chrome (`window::window_setup` in `src-tauri/src/window.rs` and `windowControlsSide()` in
+  `app/web/src/desktop.ts`): Windows and Linux are undecorated and use the window-controls-overlay plugin
+  (`OVERLAY_HEIGHT = 36`), so the web shell keeps 140px free on the right; macOS keeps native decorations with
+  `TitleBarStyle::Overlay`, hidden title, and the traffic lights placed in the 36px row (`TRAFFIC_LIGHTS`),
+  skipping the overlay plugin, so the web shell keeps 76px free on the left. Both mark the bar as a drag region
+  (`-webkit-app-region: drag` and `data-tauri-drag-region`).
 
 ## Tauri shell
 

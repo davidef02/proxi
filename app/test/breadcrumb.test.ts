@@ -14,7 +14,13 @@ const demoCourse: CourseOverview = {
       lessonPath: "courses/demo/lessons/01-il-primo-passo.html",
     },
   ],
-  orphans: [],
+  orphans: [
+    {
+      title: "Lezione orfana",
+      slug: "orfana",
+      lessonPath: "courses/demo/lessons/99-orfana.html",
+    },
+  ],
   hasExercises: true,
   hasMission: true,
 };
@@ -81,6 +87,15 @@ test("lesson route prefers leaf, falls back to data title, then file slug", () =
     { label: "Demo", href: "#/c/demo" },
     { label: "02-x" },
   ]);
+  assert.deepEqual(breadcrumbSegments({ name: "lesson", path: "courses/demo/lessons/99-orfana.html" }, data), [
+    { label: "Proxi", href: "#/" },
+    { label: "Demo", href: "#/c/demo" },
+    { label: "Lezione orfana" },
+  ]);
+  assert.deepEqual(breadcrumbSegments({ name: "lesson", path: "other/03-fuori.html" }, data), [
+    { label: "Proxi", href: "#/" },
+    { label: "03-fuori" },
+  ]);
 });
 
 test("reference route prefixes Sintesi: with leaf or file slug fallback", () => {
@@ -94,6 +109,10 @@ test("reference route prefixes Sintesi: with leaf or file slug fallback", () => 
     { label: "Proxi", href: "#/" },
     { label: "Demo", href: "#/c/demo" },
     { label: "Sintesi: sintesi" },
+  ]);
+  assert.deepEqual(breadcrumbSegments({ name: "reference", path: "standalone/sintesi.html" }, data, "Nota"), [
+    { label: "Proxi", href: "#/" },
+    { label: "Sintesi: Nota" },
   ]);
 });
 

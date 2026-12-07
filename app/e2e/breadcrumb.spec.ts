@@ -22,12 +22,20 @@ async function startSession(page: Page): Promise<string> {
   return id;
 }
 
-async function freshSession(page: Page): Promise<string> {
+async function closeOpenSessions(page: Page) {
   const list = await (await page.request.get("/api/sessions")).json();
   for (const s of list)
     if (s.status !== "closed") await page.request.post(`/api/sessions/${s.id}/close`, { headers: { "x-learner-client": "1" } });
+}
+
+async function freshSession(page: Page): Promise<string> {
+  await closeOpenSessions(page);
   return startSession(page);
 }
+
+test.afterEach(async ({ page }) => {
+  await closeOpenSessions(page);
+});
 
 test("lesson path shows Proxi > Demo > lesson title, links navigate up, and no Indietro button/link", async ({ page }) => {
   await page.route(/\/api\/lesson\?path=/, (route) =>
