@@ -248,11 +248,11 @@ async function freshSession(page: Page) {
   await startSession(page);
 }
 
-test("session top bar: title, status with token tooltip, Piano/Esercizi, Interrompi; no token text, no Chiudi", async ({ page }) => {
+test("session top bar: no h1, status with token tooltip, Piano/Esercizi, Interrompi; no token text, no Chiudi", async ({ page }) => {
   await freshSession(page);
   const bar = page.locator("header.topbar");
   expect((await bar.boundingBox())!.height).toBe(36);
-  await expect(bar.locator("h1")).toBeVisible();
+  await expect(bar.locator("h1")).toHaveCount(0);
   const status = bar.locator('span[role="status"][aria-live="polite"]');
   await expect(status).toHaveAttribute("title", /^Token di questa sessione · \d+ turni · nuovi [\d.]+ · in uscita [\d.]+ · dalla cache [\d.]+$/);
   await expect(bar.getByRole("button", { name: "Piano", exact: true })).toBeVisible();
