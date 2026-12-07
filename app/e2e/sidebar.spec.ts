@@ -342,14 +342,35 @@ test("sidebar section order, Attività visibility, and plain sentence-case headi
       ...el.querySelectorAll("h2"),
       el.querySelector('button[aria-label="Impostazioni"]'),
     ].filter((n): n is Element => Boolean(n));
-    return els.map((n) => n.textContent?.trim());
+    return els.map((n) => ({
+      text: n.textContent?.trim(),
+      top: Math.round(n.getBoundingClientRect().top),
+    }));
   });
-  expect(orderedWithJobs).toEqual(["Mappa", "Corsi", "Sessioni", "Attività", "Impostazioni"]);
+  expect(orderedWithJobs.map((x) => x.text)).toEqual(["Mappa", "Corsi", "Sessioni", "Attività", "Impostazioni"]);
+  for (let i = 1; i < orderedWithJobs.length; i++) {
+    expect(orderedWithJobs[i].top).toBeGreaterThan(orderedWithJobs[i - 1].top);
+  }
 
-  const transforms = await aside.locator("h2").evaluateAll((hs) =>
-    hs.map((h) => getComputedStyle(h).textTransform),
+  // Recent finished job (< 90s) keeps Attività visible; stale job (> 90s) hides it.
+  jobs = [{ ...RUNNING_JOB, status: "done", updatedAt: new Date(Date.now() - 10_000).toISOString() }];
+  await page.reload();
+  await expect(aside.getByRole("heading", { name: "Attività" })).toBeVisible();
+
+  jobs = [{ ...RUNNING_JOB, status: "done", updatedAt: new Date(Date.now() - 120_000).toISOString() }];
+  await page.reload();
+  await expect(aside.getByRole("heading", { name: "Attività" })).toHaveCount(0);
+
+  const headingStyles = await aside.locator("h2").evaluateAll((hs) =>
+    hs.map((h) => {
+      const s = getComputedStyle(h);
+      return { textTransform: s.textTransform, letterSpacing: s.letterSpacing };
+    }),
   );
-  for (const t of transforms) expect(t).not.toBe("uppercase");
+  for (const s of headingStyles) {
+    expect(s.textTransform).not.toBe("uppercase");
+    expect(s.letterSpacing).toBe("normal");
+  }
 });
 
 test("sidebar + menu creates a course or standalone lesson and dismisses on Esc and outside click", async ({ page }) => {
@@ -421,6 +442,9 @@ test("sidebar + menu creates a course or standalone lesson and dismisses on Esc 
 
 test("sidebar folds Lezioni singole (<n>) at the end of Corsi and hides it when empty", async ({ page }) => {
   await mockSidebar(page, ANKI_ONLINE);
+  await page.route("**/api/sessions", (route) =>
+    route.request().method() === "GET" ? route.fulfill({ json: SESSIONS }) : route.continue(),
+  );
   let standalone: CourseLesson[] = STANDALONE;
   await page.route("**/api/standalone-lessons", (route) => route.fulfill({ json: standalone }));
 
@@ -435,13 +459,20 @@ test("sidebar folds Lezioni singole (<n>) at the end of Corsi and hides it when 
   await expect(section).not.toHaveAttribute("open", "");
   await expect(section.locator("summary")).toHaveText("Lezioni singole (2)");
 
-  // Placed at the end of Corsi (after the last course link, before Sessioni if any).
-  const afterLastCourse = await aside.evaluate((el) => {
+  // Placed at the end of Corsi (after the last course link and before Sessioni).
+  const placedAtEndOfCorsi = await aside.evaluate((el) => {
     const lastCourse = el.querySelector('a[href="#/c/big"]');
     const group = el.querySelector('[data-testid="standalone-lessons-section"]');
-    return Boolean(lastCourse && group && (lastCourse.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const sessionHeading = Array.from(el.querySelectorAll("h2")).find((h) => h.textContent?.trim() === "Sessioni");
+    return Boolean(
+      lastCourse &&
+        group &&
+        sessionHeading &&
+        (lastCourse.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        (group.compareDocumentPosition(sessionHeading) & Node.DOCUMENT_POSITION_FOLLOWING),
+    );
   });
-  expect(afterLastCourse).toBe(true);
+  expect(placedAtEndOfCorsi).toBe(true);
 
   const fourier = section.locator('a[href="#/l/courses%2Flezioni-singole%2Flessons%2F0001-trasformata-di-fourier.html"]');
   const entropy = section.locator('a[href="#/l/courses%2Flezioni-singole%2Flessons%2F0002-entropia-di-shannon.html"]');
