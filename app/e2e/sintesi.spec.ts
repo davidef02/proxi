@@ -23,4 +23,5 @@ test("Sintesi numbers nodes without zero padding and shows no counter row", asyn
   await expect(page.getByText(/Nodo 0\d/)).toHaveCount(0);
   await expect(page.getByText(/verità \/ assiomi/)).toHaveCount(0);
   await expect(page.getByText(/^\d+\s+derivazioni$/)).toHaveCount(0);
+  await expect(page.getByText(/^\d+\s+formule$/)).toHaveCount(0);
 });

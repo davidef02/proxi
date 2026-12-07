@@ -57,4 +57,9 @@ describe("plain labels", () => {
     assert.doesNotMatch(body, /text-transform/);
     assert.doesNotMatch(body, /letter-spacing/);
   });
+
+  it("exercise final badge uses sentence case", () => {
+    const src = fs.readFileSync(path.join(repoRoot, "app/web/src/exercise/ExercisePage.tsx"), "utf8");
+    assert.match(src, />Esercizio finale</);
+  });
 });
