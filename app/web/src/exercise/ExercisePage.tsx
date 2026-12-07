@@ -1,9 +1,11 @@
 // #/e/<course>/<exercise>[?s=<sessionId>]: in-app exercise workspace. Statement + hints on the left, editor + test console on the right.
-import { ArrowLeft, Check, CircleDashed, Lightbulb, Lock, Play, X } from "lucide-react";
+import { Check, CircleDashed, Lightbulb, Lock, Play, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { Markdown } from "../session/Markdown.tsx";
 import { btn, btnPrimary } from "../session/ui.tsx";
+import { usePathTitle } from "../shell/Breadcrumb.tsx";
+import { TopBarSlot } from "../shell/TopBarSlot.tsx";
 import type { ExerciseInfo, ExerciseRunResult, ExerciseWorkspace } from "../../../shared/protocol.ts";
 import { CodeEditor } from "./CodeEditor.tsx";
 
@@ -56,6 +58,7 @@ export function ExercisePage({ course, exercise, sessionId }: { course: string; 
   const versions = useRef<Record<string, string>>({}); // on-disk version each file had when loaded/saved: the save's baseVersion
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const row = useRef<HTMLDivElement>(null);
+  usePathTitle(info?.name);
 
   useEffect(() => {
     api
@@ -219,23 +222,16 @@ export function ExercisePage({ course, exercise, sessionId }: { course: string; 
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="exercise-page">
-      <header className="flex items-center gap-3 border-b border-hairline px-4 py-2 text-xs">
-        {sessionId && (
-          <a href={`#/s/${sessionId}`} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
-            <ArrowLeft size={12} /> Torna alla sessione
-          </a>
-        )}
-        <h1 className="font-semibold">{info.name}</h1>
+      <TopBarSlot>
         {info.final && <span className="rounded border border-warn/60 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-warn">esercizio finale</span>}
-        <span className="flex-1" />
-        <span className="text-muted-foreground" data-testid="save-state">{SAVE_LABEL[saveState]}</span>
-        <button type="button" className="rounded px-2 py-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground" onClick={() => void api.openExercise(course, exercise).catch((e) => setError(msg(e)))}>
+        <span className="text-xs text-muted-foreground" data-testid="save-state">{SAVE_LABEL[saveState]}</span>
+        <button type="button" className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground" onClick={() => void api.openExercise(course, exercise).catch((e) => setError(msg(e)))}>
           Apri in VS Code
         </button>
         <button type="button" className={btnPrimary} disabled={running} onClick={() => void run()} title="Ctrl/Cmd + Invio">
           <Play size={12} /> {running ? (slow ? "Installo le dipendenze dell'esercizio (solo la prima volta)…" : "Test in corso…") : "Esegui test"}
         </button>
-      </header>
+      </TopBarSlot>
       {notice && <p role="status" className="border-b border-hairline px-4 py-1.5 text-xs text-muted-foreground">{notice}</p>}
       {error && <p role="alert" className="border-b border-hairline px-4 py-1.5 text-xs text-bad">{error}</p>}
 

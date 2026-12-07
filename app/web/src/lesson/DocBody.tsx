@@ -1,7 +1,7 @@
 // In-app reader for a lesson or reference-sheet HTML file (GET /api/doc): body markup, sanitized and typeset like a node.
-import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SintesiDocument } from "../../../shared/protocol.ts";
+import { usePathTitle } from "../shell/Breadcrumb.tsx";
 import { mermaidConfig } from "../session/Mermaid.tsx";
 import { useAppearance } from "../theme.ts";
 import { Rich } from "./NodeView.tsx";
@@ -102,6 +102,7 @@ async function loadReference(path: string): Promise<SintesiDocument> {
 /** #/r/<reference path>: a course's reference sheet ("Sintesi"). */
 export function ReferencePage({ path }: { path: string }) {
   const [state, setState] = useState<RefState>(null);
+  usePathTitle(state && "doc" in state ? state.doc.title : undefined);
 
   useEffect(() => {
     let live = true;
@@ -118,13 +119,6 @@ export function ReferencePage({ path }: { path: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[46rem] px-4 py-6">
-        <button
-          type="button"
-          onClick={() => history.back()}
-          className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft size={12} aria-hidden /> Indietro
-        </button>
         {!state ? (
           <p role="status" className="text-xs text-muted-foreground">
             Apro la sintesi…

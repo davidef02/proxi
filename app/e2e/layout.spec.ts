@@ -56,8 +56,16 @@ const noScroll = (page: Page) =>
     return { v: d.scrollHeight - innerHeight, h: d.scrollWidth - innerWidth };
   });
 
-test("plan card approve, Piano tab, long string, Stop", async ({ page }) => {
+// close any open sessions first, because next-action resumes one instead of starting a new one
+async function freshSession(page: Page) {
+  const list = await (await page.request.get("/api/sessions")).json();
+  for (const s of list)
+    if (s.status !== "closed") await page.request.post(`/api/sessions/${s.id}/close`, { headers: { "x-learner-client": "1" } });
   await startSession(page);
+}
+
+test("plan card approve, Piano tab, long string, Stop", async ({ page }) => {
+  await freshSession(page);
 
   await send(page, "FAKE:tool:propose_plan:" + b64(PLAN));
   const card = page.locator("section").filter({ hasText: /Piano della lezione/ }).first();
@@ -239,20 +247,11 @@ test("image zoom: the Chiudi button is legible (icon >= 3:1 on its own surface) 
   expect(failures).toEqual([]);
 });
 
-// the tests above leave sessions open, and next-action resumes one instead of starting a new one: close them first, so
-// startSession lands on a transcript that holds only the opening turn
-async function freshSession(page: Page) {
-  const list = await (await page.request.get("/api/sessions")).json();
-  for (const s of list)
-    if (s.status !== "closed") await page.request.post(`/api/sessions/${s.id}/close`, { headers: { "x-learner-client": "1" } });
-  await startSession(page);
-}
-
-test("session top bar: title, status with token tooltip, Piano/Esercizi, Interrompi; no token text, no Chiudi", async ({ page }) => {
+test("session top bar: no h1, status with token tooltip, Piano/Esercizi, Interrompi; no token text, no Chiudi", async ({ page }) => {
   await freshSession(page);
   const bar = page.locator("header.topbar");
   expect((await bar.boundingBox())!.height).toBe(36);
-  await expect(bar.locator("h1")).toBeVisible();
+  await expect(bar.locator("h1")).toHaveCount(0);
   const status = bar.locator('span[role="status"][aria-live="polite"]');
   await expect(status).toHaveAttribute("title", /^Token di questa sessione · \d+ turni · nuovi [\d.]+ · in uscita [\d.]+ · dalla cache [\d.]+$/);
   await expect(bar.getByRole("button", { name: "Piano", exact: true })).toBeVisible();

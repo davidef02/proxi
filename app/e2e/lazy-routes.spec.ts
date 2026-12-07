@@ -54,11 +54,15 @@ test("every lazy route requests a lazy chunk and renders its page", async ({ pag
   });
 
   await openLazy("/#/l/courses/demo/lessons/01-il-primo-passo.html", async () => {
-    await expect(page.getByRole("button", { name: "Indietro" })).toBeVisible();
+    await expect(page.locator("main [role=status], main [role=alert]").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Indietro" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Indietro" })).toHaveCount(0);
   });
 
   await openLazy("/#/r/courses/demo/reference/sintesi.html", async () => {
-    await expect(page.getByRole("button", { name: "Indietro" })).toBeVisible();
+    await expect(page.locator("main [role=status], main [role=alert]").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Indietro" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Indietro" })).toHaveCount(0);
   });
 
   await page.route("**/api/exercises/demo/01-combinazioni-lineari", (route) =>

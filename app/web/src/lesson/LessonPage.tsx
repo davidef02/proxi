@@ -1,6 +1,6 @@
 // #/l/<lesson path>[#node-<id>]: in-app lesson reader. The HTML artifact stays the persistence; this only reads its data island.
-import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
+import { usePathTitle } from "../shell/Breadcrumb.tsx";
 import { DocBody } from "./DocBody.tsx";
 import type { FullLessonDocument } from "../../../shared/protocol.ts";
 import { NodeView } from "./NodeView.tsx";
@@ -16,6 +16,7 @@ async function load(path: string): Promise<FullLessonDocument> {
 
 export function LessonPage({ path, node }: { path: string; node?: string }) {
   const [state, setState] = useState<State>(null);
+  usePathTitle(state && "doc" in state ? state.doc.metadata.title : undefined);
   useEffect(() => {
     let live = true;
     setState(null);
@@ -34,9 +35,6 @@ export function LessonPage({ path, node }: { path: string; node?: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[46rem] px-4 py-6">
-        <button type="button" onClick={() => history.back()} className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          <ArrowLeft size={12} aria-hidden /> Indietro
-        </button>
         {!state && (
           <p role="status" className="text-xs text-muted-foreground">
             Apro la lezione…

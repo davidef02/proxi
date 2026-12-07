@@ -179,8 +179,28 @@ test("set_chrome and set_zoom guard on label == main", () => {
   assert.match(main, /fn set_zoom[\s\S]*?webview\.label\(\)\s*!=\s*"main"/);
 });
 
-test("the main window builder disables decorations for the overlay plugin", () => {
-  assert.match(main, /WebviewWindowBuilder::new[\s\S]*?\.decorations\(false\)/);
+test("the main window builder takes its chrome from window::window_setup", () => {
+  assert.match(main, /let win_setup = window::window_setup\(std::env::consts::OS\)/);
+  assert.match(main, /WebviewWindowBuilder::new[\s\S]*?\.decorations\(win_setup\.decorations\)/);
+  assert.doesNotMatch(main, /\.decorations\(false\)/);
+  assert.match(
+    main,
+    /#\[cfg\(target_os = "macos"\)\][\s\S]*?title_bar_style\(tauri::TitleBarStyle::Overlay\)[\s\S]*?hidden_title\(true\)[\s\S]*?traffic_light_position\(/,
+  );
+  assert.match(main, /if win_setup\.controls_overlay_plugin[\s\S]*?window_controls_overlay\(\)\.enable\(/);
+  assert.equal(
+    main.match(/window::window_setup\(std::env::consts::OS\)\.controls_overlay_plugin/g)?.length,
+    2,
+  );
+});
+
+test("window_setup keeps macOS decorated with an overlay title bar and the plugin off elsewhere", () => {
+  const windowRs = source("src-tauri/src/window.rs");
+  assert.match(windowRs, /pub fn window_setup\(os: &str\) -> WindowSetup/);
+  assert.match(
+    windowRs,
+    /if os == "macos"[\s\S]*?decorations: true, overlay_title_bar: true[\s\S]*?controls_overlay_plugin: false[\s\S]*?decorations: false, overlay_title_bar: false[\s\S]*?controls_overlay_plugin: true/,
+  );
 });
 
 test("window.json is saved on CloseRequested for the main window", () => {
