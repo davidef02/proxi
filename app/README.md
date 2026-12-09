@@ -24,12 +24,12 @@ test run (it says so while it works).
   lessons it comes from; select nodes and **Esercizi sui selezionati** to start an Esercizi session on them.
   **Aggiorna mappa (N)** runs the map subagent on the N lessons not yet (or no longer) mapped; finished lessons are
   mapped automatically (setting *auto-mappa*). Ledgers: `<dataRoot>/graph/` (learner data, synced).
-- **Corsi** in the sidebar → the course page shows one primary action: *Continua* (a lesson in progress), *Inizia la
-  lezione N* (next planned lesson, title verbatim) or *Pianifica le prossime lezioni*; next to it Ripasso, both with
-  the lesson count and last study date shown once in the lesson card; quieter: Lezione libera, Riorganizza corso,
-  Esercizi (one session: a topic of his choice or his Anki weak spots, problems and coding exercises). Below, the
-  Lezioni list stays open; Fuori dal piano, Esercizi and Come stai andando are closed accordions. The session starts
-  at once; an open session for the same lesson is reused.
+- **Corsi** in the sidebar → the course page shows one filled button with the recommended action (*Continua · titolo*,
+  *Inizia la lezione N · titolo*, *Pianifica le prossime lezioni* or *Ripasso · N card*), the other as quiet
+  "oppure …" text and one muted line (lesson count, last study date, or the Anki state); the bar's **⋯** menu holds
+  Lezione libera, Riorganizza corso, Esercizi (one session: a topic of his choice or his Anki weak spots, problems and
+  coding exercises); below, Da rinforzare and the open Lezioni list, then Fuori dal piano and Esercizi as closed
+  accordions. The session starts at once; an open session for the same lesson is reused.
 - In a teach session the first card asks the Anki opt-in (exact Phase 1c question). Questions appear in the dock at
   the bottom in place of the input (number keys, *Non lo so*, confidence, *Perché?*); answered ones stay as cards.
   Each node the teacher writes appears in the conversation as a document block (KaTeX, code, callouts, figures); the

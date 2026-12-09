@@ -21,13 +21,15 @@ Agents that teach or study never need this file.
 - Review lives in Anki only; the in-app `practice` session is **Esercizi** (problems built from the
   lessons and his knowledge graph). Do not reintroduce an in-app review queue.
 - Rules for UI work:
-  - each page has one obvious primary action (on the course page: the Continua/Ripasso pair, one
-    of them marked "Consigliato ora" by `recommend()`); secondary actions are visually quieter
-    (small text buttons/links, no filled background);
+  - each page has one obvious primary action (on the course page: one filled button for the action
+    `recommend()` picks, Continua or Ripasso, the other as quiet "oppure …" text, rendered by
+    `NextAction` in `app/web/src/components/NextAction.tsx`); secondary actions are visually quieter
+    (small text buttons/links, no filled background) or live in the top bar's "⋯" menu;
   - minimize clicks and decisions between opening the app and studying;
   - show "what's due" (Anki due count, next lesson) before asking the learner for anything;
-  - never rely on color alone to mark the recommended action: use a text badge too;
+  - never rely on color alone to mark the recommended action: its label names it (only one filled button per page);
   - never truncate lesson titles (wrap them; see #4);
+  - labels are sentence case: no `uppercase`/`tracking-wider`;
   - when in doubt, judge a change by "does this reduce study friction?".
 
 ## Commands
