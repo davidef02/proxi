@@ -159,3 +159,160 @@ test("AC1: a map with no shaky or missed concept strokes no warn or bad ring", a
   expect((await strokesOf(page)).warn).toEqual([]);
   expect((await strokesOf(page)).bad).toEqual([]);
 });
+
+test("top bar map commands, quiet canvas, overlays and route cleanup", async ({ page }) => {
+  await page.route("**/api/jobs", (route) =>
+    route.fulfill({
+      json: [{ id: "j-map-1", kind: "map", title: "Estrazione mappa", status: "running", activity: "Analizzo lezione", updatedAt: new Date().toISOString() }],
+    }),
+  );
+  await page.goto("/");
+
+  const bar = page.locator("header.topbar");
+  await expect(bar.locator(":scope > div")).toHaveCount(1);
+  expect((await bar.boundingBox())!.height).toBe(36);
+
+  await expect(bar.getByRole("button", { name: "Cerca nodi" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Catene" })).toBeVisible();
+  await expect(bar.getByTestId("update-map")).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Impostazioni della mappa" })).toBeVisible();
+
+  await expect(page.getByText("fondamenta → concetti derivati")).toHaveCount(0);
+  const mapRoot = page.locator(".map-root");
+  await expect(mapRoot.getByText("Estrazione mappa")).toHaveCount(0);
+  await expect(mapRoot.getByRole("button")).toHaveCount(0);
+  await expect(mapRoot.locator("input")).toHaveCount(0);
+
+  await bar.getByRole("button", { name: "Catene" }).click();
+  await expect(page.getByTestId("chain-table-overlay")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("chain-table-overlay")).toHaveCount(0);
+
+  await bar.getByRole("button", { name: "Impostazioni della mappa" }).click();
+  const panel = page.getByTestId("map-settings-panel");
+  await expect(panel).toBeVisible();
+  const box = (await panel.boundingBox())!;
+  const vp = page.viewportSize()!;
+  expect(box.y).toBeGreaterThanOrEqual(36);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
+  expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
+  expect(
+    await panel.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [box.x + box.width / 2, box.y + box.height / 2]),
+  ).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+
+  await page.goto("/#/c/demo");
+  await expect(page.getByTestId("next-action")).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Cerca nodi" })).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Catene" })).toHaveCount(0);
+  await expect(bar.getByTestId("update-map")).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Impostazioni della mappa" })).toHaveCount(0);
+});
+
+test("top bar expandable search filters visible nodes", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __texts: string[] };
+    w.__texts = [];
+    const orig = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
+      w.__texts.push(String(text));
+      return maxWidth === undefined ? orig.call(this, text, x, y) : orig.call(this, text, x, y, maxWidth);
+    };
+  });
+  await page.goto("/");
+
+  const bar = page.locator("header.topbar");
+  await expect(bar.getByRole("textbox", { name: "Cerca nodi" })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __texts: string[] }).__texts)).toEqual(
+    expect.arrayContaining(["Primo passo", "Secondo passo", "Progresso"]),
+  );
+
+  await bar.getByRole("button", { name: "Cerca nodi" }).click();
+  const input = bar.getByRole("textbox", { name: "Cerca nodi" });
+  await expect(input).toBeVisible();
+  await expect(input).toBeFocused();
+  expect((await bar.boundingBox())!.height).toBe(36);
+
+  await page.evaluate(() => {
+    (window as unknown as { __texts: string[] }).__texts = [];
+  });
+  await input.fill("Secondo passo");
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __texts: string[] }).__texts))
+    .toContain("Secondo passo");
+  const drawn = await page.evaluate(() => (window as unknown as { __texts: string[] }).__texts);
+  expect(drawn).not.toContain("Primo passo");
+  expect(drawn).not.toContain("Progresso");
+
+  await input.fill("nessun-match-xyz");
+  await expect(bar.getByText("Nessun nodo corrisponde.")).toBeVisible();
+  expect((await bar.boundingBox())!.height).toBe(36);
+
+  await page.keyboard.press("Escape");
+  await expect(bar.getByRole("textbox", { name: "Cerca nodi" })).toHaveCount(0);
+  await expect(bar.getByText("Nessun nodo corrisponde.")).toHaveCount(0);
+});
+
+test("Aggiorna mappa disabled without pending sources, triggers extraction when pending, and empty map shows only update", async ({ page }) => {
+  let sources: Array<Record<string, unknown>> = [];
+  let extractCalls = 0;
+  let emptyGraph = false;
+
+  await page.route("**/api/graph/sources", (route) => route.fulfill({ json: sources }));
+  await page.route("**/api/graph/extract", (route) => {
+    extractCalls++;
+    return route.fulfill({ json: { jobs: [] } });
+  });
+  await page.route("**/api/graph", async (route) => {
+    if (!emptyGraph) return route.fallback();
+    return route.fulfill({
+      json: {
+        nodes: [],
+        edges: [],
+        logicalEdges: [],
+        impLinks: [],
+        propositions: [],
+        chains: [],
+        clusters: [],
+        sessions: {},
+        courses: [],
+        nodeSessions: {},
+      },
+    });
+  });
+
+  await page.goto("/");
+  const bar = page.locator("header.topbar");
+  const update = bar.getByTestId("update-map");
+  await expect(update).toBeDisabled();
+  await expect(update).toHaveAccessibleName("Aggiorna mappa (0)");
+
+  sources = [
+    {
+      id: "demo/0003-nuova",
+      course: "demo",
+      lessonTitle: "Nuova",
+      lessonNumber: 3,
+      lessonPath: "courses/demo/lessons/03-nuova.html",
+      covered: false,
+      stale: false,
+      isolated: 0,
+    },
+  ];
+  await page.reload();
+  await expect(update).toBeEnabled();
+  await expect(update).toHaveAccessibleName("Aggiorna mappa (1)");
+  await update.click();
+  await expect.poll(() => extractCalls).toBe(1);
+
+  emptyGraph = true;
+  await page.reload();
+  await expect(page.getByText("La mappa è vuota")).toBeVisible();
+  await expect(update).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Cerca nodi" })).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Catene" })).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Impostazioni della mappa" })).toHaveCount(0);
+});

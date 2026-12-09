@@ -5,8 +5,8 @@
  * practice selection, "Aggiorna mappa". Dropped from LearnHarness: notes import, cost summary, physics tuning panel,
  * rename events, keyboard-shortcut registry.
  */
-import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ListTreeIcon, Loader2Icon, RefreshCwIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ListTreeIcon, RefreshCwIcon, SearchIcon, SettingsIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { needsMapping, type GlobalEvent, type GraphSource, type JobRecord } from "../../../shared/protocol.ts";
 import {
 	LABEL_SIZE_LADDER,
@@ -29,6 +29,7 @@ import { ChainTableOverlay } from "./ChainTable.tsx";
 import { DeleteNodeDialog } from "./DeleteNodeDialog.tsx";
 import { courseOf, lessonUrl, mapApi, subscribeEvents } from "./api.ts";
 import { usePopoverDismiss } from "./dismiss.ts";
+import { TopBarSlot } from "../shell/TopBarSlot.tsx";
 import { useAppearance } from "../theme.ts";
 
 const CAMERA_KEY = "ia.map.camera.v2"; // v2: layered layout; a camera saved on the old free layout would frame nothing
@@ -115,7 +116,8 @@ type Change = (update: (cur: GraphRenderSettings) => GraphRenderSettings) => voi
 function GraphSettingsControl({ settings, change }: { settings: GraphRenderSettings; change: Change }) {
 	const [open, setOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
-	usePopoverDismiss(rootRef, open, () => setOpen(false));
+	const close = useCallback(() => setOpen(false), []);
+	usePopoverDismiss(rootRef, open, close);
 	return (
 		<div ref={rootRef} className="relative">
 			<button
@@ -124,16 +126,16 @@ function GraphSettingsControl({ settings, change }: { settings: GraphRenderSetti
 				aria-label="Impostazioni della mappa"
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
-				className={`flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
-					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+				className={`flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-accent/60 ${
+					open ? "bg-accent/60 text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
-				<SettingsIcon className="size-4" />
+				<SettingsIcon className="size-3.5" />
 			</button>
 			{open && (
 				<div
 					data-testid="map-settings-panel"
-					className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/95 p-2.5 shadow-lg backdrop-blur"
+					className="absolute right-0 top-full z-50 mt-1.5 flex max-h-[60vh] w-72 flex-col rounded-xl border border-border bg-card/95 p-2.5 shadow-lg backdrop-blur"
 				>
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
 						<SettingSlider label="Dimensione nodi" ladder={NODE_SIZE_LADDER} value={settings.nodeSize} onChange={(v) => change((c) => ({ ...c, nodeSize: v }))} />
@@ -190,6 +192,7 @@ export function GraphView() {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const cardRef = useRef<HTMLDivElement | null>(null);
+	const searchWrapRef = useRef<HTMLDivElement>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const rendererRef = useRef<GraphCanvasRenderer | null>(null);
 	const posRef = useRef<Map<string, { x: number; y: number }> | null>(null);
@@ -200,6 +203,7 @@ export function GraphView() {
 	const [loadError, setLoadError] = useState<string>();
 	const [selected, setSelected] = useState<Selection | null>(null);
 	const [query, setQuery] = useState("");
+	const [searchOpen, setSearchOpen] = useState(false);
 	const [chainsOpen, setChainsOpen] = useState(false);
 	const [settings, setSettings] = useState<GraphRenderSettings>(loadSettings);
 	const [sources, setSources] = useState<GraphSource[]>([]);
@@ -272,6 +276,17 @@ export function GraphView() {
 		if (snapshot) for (const node of snapshot.nodes) if (isNodeVisible(node, query)) set.add(node.id);
 		return set;
 	}, [snapshot, query]);
+	useEffect(() => {
+		if (searchOpen) searchInputRef.current?.focus();
+	}, [searchOpen]);
+	useEffect(() => {
+		if (!searchOpen || query !== "") return;
+		const onPointerDown = (e: PointerEvent) => {
+			if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) setSearchOpen(false);
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		return () => document.removeEventListener("pointerdown", onPointerDown);
+	}, [searchOpen, query]);
 
 	// ── context menu + delete ──
 	const [ctxNode, setCtxNode] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
@@ -463,10 +478,95 @@ export function GraphView() {
 	};
 
 	const noMatch = snapshot !== null && visibleIds.size === 0 && query.trim() !== "";
-	const updateLabel = extracting || runningJobs.length > 0 ? "Aggiorno…" : `Aggiorna mappa (${pending})`;
+	const busyUpdating = extracting || runningJobs.length > 0;
+	const updateLabel = busyUpdating ? "Aggiorno…" : `Aggiorna mappa (${pending})`;
 
 	return (
 		<div className="map-root relative h-full w-full">
+			<TopBarSlot>
+				{!isEmpty &&
+					(searchOpen ? (
+						<div
+							ref={searchWrapRef}
+							className="relative flex items-center"
+							onKeyDown={(e) => {
+								if (e.key === "Escape") {
+									e.stopPropagation();
+									setQuery("");
+									setSearchOpen(false);
+								}
+							}}
+						>
+							<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+							<input
+								ref={searchInputRef}
+								value={query}
+								onChange={(e) => setQuery(e.target.value)}
+								placeholder="Cerca nodi…"
+								aria-label="Cerca nodi"
+								spellCheck={false}
+								className="h-7 w-48 min-w-0 rounded-md border border-border bg-background pl-7 pr-6 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-muted-foreground"
+							/>
+							<button
+								type="button"
+								aria-label={query ? "Cancella ricerca" : "Chiudi ricerca"}
+								title={query ? "Cancella ricerca" : "Chiudi ricerca"}
+								onClick={() => {
+									setQuery("");
+									setSearchOpen(false);
+								}}
+								className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+							>
+								<XIcon className="size-3" />
+							</button>
+							{noMatch && (
+								<div className="absolute left-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground shadow-lg">
+									Nessun nodo corrisponde.
+								</div>
+							)}
+						</div>
+					) : (
+						<button
+							type="button"
+							title="Cerca nodi"
+							aria-label="Cerca nodi"
+							aria-expanded={false}
+							onClick={() => setSearchOpen(true)}
+							data-testid="map-search-toggle"
+							className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+						>
+							<SearchIcon className="size-3.5" />
+						</button>
+					))}
+				{!isEmpty && (
+					<button
+						type="button"
+						title="Tutte le catene di ragionamento"
+						aria-label="Catene"
+						aria-expanded={chainsOpen}
+						onClick={() => setChainsOpen(true)}
+						data-testid="open-chain-table"
+						className={`flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-accent/60 ${
+							chainsOpen ? "bg-accent/60 text-foreground" : "text-muted-foreground hover:text-foreground"
+						}`}
+					>
+						<ListTreeIcon className="size-3.5" />
+					</button>
+				)}
+				<button
+					type="button"
+					title={`${updateLabel}: estrae le idee dalle lezioni nuove o cambiate`}
+					aria-label={updateLabel}
+					disabled={pending === 0 || busyUpdating}
+					onClick={() => void update()}
+					data-testid="update-map"
+					className="flex h-7 items-center gap-1 rounded px-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
+				>
+					<RefreshCwIcon className={`size-3.5 ${busyUpdating ? "animate-spin" : ""}`} />
+					{pending > 0 && !busyUpdating && <span className="text-[11px] leading-none tabular-nums">{pending}</span>}
+				</button>
+				{!isEmpty && <GraphSettingsControl settings={settings} change={changeSettings} />}
+			</TopBarSlot>
 			{isEmpty ? (
 				<div className="flex h-full w-full items-center justify-center px-4">
 					<div className="flex max-w-md flex-col items-center gap-3 text-center text-muted-foreground">
@@ -521,78 +621,12 @@ export function GraphView() {
 				onPartial={() => setRefreshTick((t) => t + 1)}
 			/>
 
-			{/* reading direction: the layered layout puts foundations at the bottom */}
-			{!isEmpty && (
-				<div aria-hidden className="pointer-events-none absolute bottom-4 left-3 top-16 z-10 flex flex-col items-center gap-2 text-[10px] text-muted-foreground/70">
-					<span className="text-brand">↑</span>
-					<span className="w-px flex-1 bg-gradient-to-t from-transparent via-muted-foreground/25 to-brand/60" />
-					<span className="[writing-mode:vertical-rl] rotate-180 tracking-wide">fondamenta → concetti derivati</span>
+			{(extractError || practiceError) && (
+				<div role="alert" className="absolute right-3 top-3 z-10 flex max-w-sm flex-col items-end gap-1.5">
+					{extractError && <div className="rounded-lg border border-bad/50 bg-card/95 px-3 py-1.5 text-xs text-bad shadow-lg">{extractError}</div>}
+					{practiceError && <div className="rounded-lg border border-bad/50 bg-card/95 px-3 py-1.5 text-xs text-bad shadow-lg">{practiceError}</div>}
 				</div>
 			)}
-
-			{/* top-right chrome */}
-			<div className="absolute right-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-2">
-				<div className="relative z-20 flex min-w-0 items-start gap-2">
-					{!isEmpty && (
-						<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-							<div className="relative">
-								<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-								<input
-									ref={searchInputRef}
-									value={query}
-									onChange={(e) => setQuery(e.target.value)}
-									placeholder="Cerca nodi…"
-									aria-label="Cerca nodi"
-									spellCheck={false}
-									className="h-7 w-full rounded-lg border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-muted-foreground"
-								/>
-							</div>
-							{noMatch && <div className="px-1.5 pt-1 text-[11px] text-muted-foreground">Nessun nodo corrisponde.</div>}
-						</div>
-					)}
-					{!isEmpty && (
-						<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-							<button
-								type="button"
-								title="Tutte le catene di ragionamento"
-								onClick={() => setChainsOpen(true)}
-								data-testid="open-chain-table"
-								className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
-							>
-								<ListTreeIcon className="size-3" />
-								Catene
-							</button>
-						</div>
-					)}
-					<div className="shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-						<button
-							type="button"
-							title="Estrae le idee dalle lezioni nuove o cambiate"
-							disabled={pending === 0 || extracting || runningJobs.length > 0}
-							onClick={() => void update()}
-							data-testid="update-map"
-							className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent disabled:opacity-50 disabled:hover:bg-transparent"
-						>
-							<RefreshCwIcon className={`size-3 ${extracting || runningJobs.length > 0 ? "animate-spin" : ""}`} />
-							{updateLabel}
-						</button>
-					</div>
-					{!isEmpty && (
-						<div className="graph-chrome-fade-in shrink-0">
-							<GraphSettingsControl settings={settings} change={changeSettings} />
-						</div>
-					)}
-				</div>
-				{extractError && <div className="rounded-xl border border-bad/50 bg-card/90 px-3 py-1.5 text-xs text-bad shadow-lg">{extractError}</div>}
-				{practiceError && <div className="rounded-xl border border-bad/50 bg-card/90 px-3 py-1.5 text-xs text-bad shadow-lg">{practiceError}</div>}
-				{runningJobs.map((job) => (
-					<div key={job.id} className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur">
-						<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-						<span className="max-w-56 truncate text-foreground">{job.title}</span>
-						{job.activity && <span className="max-w-40 truncate">{job.activity}</span>}
-					</div>
-				))}
-			</div>
 
 			{selected && !isEmpty && (
 				<div
