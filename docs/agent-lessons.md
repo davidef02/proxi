@@ -1,7 +1,5 @@
 # Agent lessons
 
-- L56 [1×, last 2026-11-17, #25] When a script launches the desktop app that spawns the backend: set `PROXI_BIN` in the child env as `app/desktop/smoke.mjs` does (the app resolves the binary from its own environment, so without it the launch dies on "proxi binary not found").
-- L57 [1×, last 2026-11-17, #25] When a check gates on drift from a stored baseline: give the limit an explicit override flag (a legitimate re-measurement after an intended change otherwise exits 1 even though the document is written and valid).
 - L60 [1×, last 2026-11-19, #60] When validating CLI arguments in a script: validate options and inputs before asserting external binary prerequisites (tests that check option validation fail in clean checkouts before argument parsing is reached).
 - L61 [1×, last 2026-11-20, #60] When asserting paths printed by commands in tests on macOS: canonicalize the temp directory with fs::canonicalize (macOS /var is a symlink to /private/var, causing uncanonicalized paths to mismatch command output in CI).
 - L63 [1×, last 2026-11-19, #58] When granting Tauri v2 capabilities to a webview loaded from a local HTTP server: declare the origin under "remote": { "urls": [...] } in the capability (capabilities default to local app schemes, so unlisted HTTP origins are denied IPC access by the ACL).
@@ -15,3 +13,5 @@
 - L71 [1×, last 2026-11-23, #63] When spawning a child process to poll or monitor in a Node script: attach an error listener to capture spawn failure (an unhandled error event bypasses try/finally teardown and crashes the process).
 - L72 [1×, last 2026-12-03, #77] When spawning a child process during Tauri setup before window creation succeeds: arm a Drop guard immediately on spawn and disarm it only after handoff (Tauri panics on setup Err and tao unwinds without dispatching RunEvent::Exit, leaving the child tree orphaned).
 - L73 [1×, last 2026-12-03, #78] When a React component sets a loading or busy guard and navigates to a lazy route under Suspense: reset the guard in a finally block instead of relying on unmount (while the lazy chunk suspends, navigating back restores the mounted component with the guard still stuck true).
+- L74 [1×, last 2026-12-09, #87] When a page splits session-starting buttons across a child component and a page menu: pass one shared useSessionStarter instance and test cross-control busy and alert state (separate hook calls let a second click start a concurrent session and render duplicate alerts).
+- L75 [1×, last 2026-12-09, #87] When an e2e test asserts Anki-offline UI on a page that fetches /api/anki: mock /api/anki with { online: false } explicitly (leaving the route unmocked couples the test to the server's Anki configuration or host state).
