@@ -20,28 +20,10 @@ Vision: Ottimizzare il processo di apprendimento riducendo al minimo l'attrito n
 - [x] M04 Nuova identità (2026-11-11): App rinominata Proxi, repo pubblico pulito, ia-teacher archiviato.
 - [x] M05 Backend Rust (2026-11-18): Backend e comandi in un unico binario Rust
 - [x] M06 App nativa Tauri (2026-12-03): App Tauri firmata e autoaggiornabile, avvio e RAM entro gli obiettivi.
-- [ ] M07 Interfaccia essenziale
+- [x] M07 Interfaccia essenziale (2026-12-09): Barra unica, azione consigliata a un clic, mappa silenziosa, passo successivo ovunque.
 - [ ] M08 Varietà di esercizi
 - [ ] M09 Materiale del corso
 - [ ] M10 Modelli locali
-
-## M07 Interfaccia essenziale
-Goal: Ogni schermata è pulita come T3 Code e porta a Continua o Ripasso con un clic.
-Exit:
-- Su Windows c'è una sola riga in alto: toggle sidebar, "Proxi" una volta, percorso cliccabile, comandi della schermata, pulsanti finestra.
-- Da ogni schermata fuori dalla sessione, mappa compresa, l'azione consigliata (Continua o Ripasso) è a un clic e ha la stessa forma ovunque.
-- Alla fine di una lezione, di una Sintesi o di un esercizio superato c'è il passo successivo.
-- La pagina del corso ha una sola azione principale; le altre sono in secondo piano.
-- Non restano elementi decorativi da "app AI": contatori con icone e numeri "01", etichette in maiuscolo spaziato, asse e pillole sparse sulla mappa, statistiche token in sessione, "Riprova" doppio.
-Settled:
-- Riferimenti design: skill `frontend-design` e `antialgorithm` (github.com/mankidev/antialgorithm); ogni modifica di schermata ha una ragione di una frase legata a Proxi, non uno schema ripetuto.
-- Out: nuovo tema, palette o font.
-- macOS: semafori nella stessa riga; Linux: decorazioni native accettate.
-- Pagina corso: via "Come stai andando"; "Lezione libera", "Riorganizza corso" ed "Esercizi" in un menu "⋯".
-- Sidebar: Mappa, Corsi, Sessioni, Attività, Impostazioni; un "+" apre la creazione di corso o lezione singola.
-- La lezione perde il link "‹ Indietro": si naviga dal percorso nella barra.
-- In sessione la barra non mostra Continua/Ripasso.
-- Continua/Ripasso: una sola forma non a scheda, uguale su ogni schermata; sulla mappa "Prossima: <titolo lezione>" è grande e il resto è piccolo e quieto.
 
 ## M08 Varietà di esercizi
 Goal: Sessioni e lezioni alternano tipi di domanda scelti per evidenza e ripescano concetti di lezioni precedenti.
