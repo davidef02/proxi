@@ -16,6 +16,8 @@ import { JobCard } from "./cards/JobCard.tsx";
 interface Ctx {
   sessionId: string;
   live: boolean;
+  /** Session course: the FinishCard's next step is scoped to it. */
+  course?: string;
   /** requestId of the item shown in the dock: quizzes and asks render nothing here until they are answered. */
   pendingId?: string;
   /** Text of the current turn error, shown in the dock: its error notice is not repeated in the chat. */
@@ -84,7 +86,7 @@ function Item({ item, ctx }: { item: ChatItem; ctx: Ctx }) {
     case "problem":
       return <ProblemCard item={item} />;
     case "finish":
-      return <FinishCard item={item} />;
+      return <FinishCard item={item} course={ctx.course} />;
     case "notice":
       return <Notice item={item} />;
     case "job":
@@ -92,10 +94,10 @@ function Item({ item, ctx }: { item: ChatItem; ctx: Ctx }) {
   }
 }
 
-export function Chat({ items, sessionId, live, pendingId, hideNotice }: { items: ChatItem[] } & Ctx) {
+export function Chat({ items, sessionId, live, course, pendingId, hideNotice }: { items: ChatItem[] } & Ctx) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const ctx: Ctx = { sessionId, live, pendingId, hideNotice };
+  const ctx: Ctx = { sessionId, live, course, pendingId, hideNotice };
   const visible = items.filter((it) => !hidden(it, ctx));
   // Follow the stream only while the learner has not scrolled up.
   useEffect(() => {

@@ -1,5 +1,7 @@
 // #/l/<lesson path>[#node-<id>]: in-app lesson reader. The HTML artifact stays the persistence; this only reads its data island.
 import { useEffect, useState } from "react";
+import { NextStep } from "../components/NextStep.tsx";
+import { courseOfPath } from "../next-action.ts";
 import { usePathTitle } from "../shell/Breadcrumb.tsx";
 import { DocBody } from "./DocBody.tsx";
 import type { FullLessonDocument } from "../../../shared/protocol.ts";
@@ -58,6 +60,7 @@ export function LessonPage({ path, node }: { path: string; node?: string }) {
             )}
           </>
         )}
+        {state && <NextStep course={courseOfPath(path)} className="mt-10 border-t border-hairline pt-2" />}
       </div>
     </div>
   );

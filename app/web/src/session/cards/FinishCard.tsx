@@ -1,4 +1,5 @@
 import { lessonHref } from "../../router.ts";
+import { NextStep } from "../../components/NextStep.tsx";
 import type { ChatItem } from "../../../../shared/protocol.ts";
 
 type FinishItem = Extract<ChatItem, { kind: "finish" }>;
@@ -6,18 +7,21 @@ type NoticeItem = Extract<ChatItem, { kind: "notice" }>;
 
 const link = "text-info underline underline-offset-2 hover:text-foreground";
 
-export function FinishCard({ item }: { item: FinishItem }) {
+export function FinishCard({ item, course }: { item: FinishItem; course?: string }) {
   const r = item.result;
   return (
-    <p className="font-prose text-sm text-muted-foreground">
-      Lezione conclusa{r.anki ? `, ${r.anki}` : ""}.
-      {r.lessonPath && (
-        <>
-          {" "}
-          <a className={link} href={lessonHref(r.lessonPath)}>Rileggi la lezione</a>
-        </>
-      )}
-    </p>
+    <div>
+      <p className="font-prose text-sm text-muted-foreground">
+        Lezione conclusa{r.anki ? `, ${r.anki}` : ""}.
+        {r.lessonPath && (
+          <>
+            {" "}
+            <a className={link} href={lessonHref(r.lessonPath)}>Rileggi la lezione</a>
+          </>
+        )}
+      </p>
+      <NextStep course={course} finishedLessonPath={r.lessonPath} />
+    </div>
   );
 }
 

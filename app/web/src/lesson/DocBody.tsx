@@ -1,6 +1,8 @@
 // In-app reader for a lesson or reference-sheet HTML file (GET /api/doc): body markup, sanitized and typeset like a node.
 import { useEffect, useRef, useState } from "react";
 import type { SintesiDocument } from "../../../shared/protocol.ts";
+import { NextStep } from "../components/NextStep.tsx";
+import { courseOfPath } from "../next-action.ts";
 import { usePathTitle } from "../shell/Breadcrumb.tsx";
 import { mermaidConfig } from "../session/Mermaid.tsx";
 import { useAppearance } from "../theme.ts";
@@ -128,6 +130,7 @@ export function ReferencePage({ path }: { path: string }) {
         ) : (
           <DocBody path={path} />
         )}
+        {state && <NextStep course={courseOfPath(path)} className="mt-10 border-t border-hairline pt-2" />}
       </div>
     </div>
   );

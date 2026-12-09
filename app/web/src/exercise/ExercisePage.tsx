@@ -1,7 +1,8 @@
 // #/e/<course>/<exercise>[?s=<sessionId>]: in-app exercise workspace. Statement + hints on the left, editor + test console on the right.
-import { Check, CircleDashed, Lightbulb, Lock, Play, X } from "lucide-react";
+import { ArrowRight, Check, CircleDashed, Lightbulb, Lock, Play, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
+import { NextStep } from "../components/NextStep.tsx";
 import { Markdown } from "../session/Markdown.tsx";
 import { btn, btnPrimary } from "../session/ui.tsx";
 import { usePathTitle } from "../shell/Breadcrumb.tsx";
@@ -14,29 +15,43 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const CHANGED = "Il file è cambiato fuori dall'editor";
 const SAVE_LABEL = { saved: "salvato", dirty: "modifiche non salvate", saving: "salvataggio…", error: "errore di salvataggio" };
 
-function Results({ r }: { r: ExerciseRunResult }) {
+function Results({ r, course, sessionId }: { r: ExerciseRunResult; course: string; sessionId?: string }) {
   if (r.error) return <p role="alert" className="text-xs text-bad">I test non sono partiti: {r.error}</p>;
   const tests = r.tests?.length ? r.tests : r.failures.map((f) => ({ name: f.name, status: "failed" as const }));
   return (
-    <div role="status" data-testid="results">
-      <p className={`mb-2 text-xs font-medium ${r.ok ? "text-good" : "text-muted-foreground"}`}>
-        {r.ok ? "Tutti i traguardi raggiunti" : `${r.passed}/${r.total} traguardi`} · {(r.durationMs / 1000).toFixed(1)} s
-      </p>
-      <ol className="space-y-1.5">
-        {tests.map((t) => {
-          const fail = r.failures.find((f) => f.name === t.name);
-          return (
-            <li key={t.name} className="text-xs" data-status={t.status}>
-              <span className="flex items-start gap-2">
-                {t.status === "passed" ? <Check size={13} className="mt-0.5 shrink-0 text-good" /> : t.status === "failed" ? <X size={13} className="mt-0.5 shrink-0 text-bad" /> : <CircleDashed size={13} className="mt-0.5 shrink-0 text-muted-foreground" />}
-                <span className={t.status === "passed" ? "text-muted-foreground" : "text-foreground"}>{t.name}</span>
-              </span>
-              {fail && <pre className="ml-5 mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded border border-hairline bg-card p-2 text-[11px] text-bad">{fail.message}</pre>}
-            </li>
-          );
-        })}
-      </ol>
-    </div>
+    <>
+      <div role="status" data-testid="results">
+        <p className={`mb-2 text-xs font-medium ${r.ok ? "text-good" : "text-muted-foreground"}`}>
+          {r.ok ? "Tutti i traguardi raggiunti" : `${r.passed}/${r.total} traguardi`} · {(r.durationMs / 1000).toFixed(1)} s
+        </p>
+        <ol className="space-y-1.5">
+          {tests.map((t) => {
+            const fail = r.failures.find((f) => f.name === t.name);
+            return (
+              <li key={t.name} className="text-xs" data-status={t.status}>
+                <span className="flex items-start gap-2">
+                  {t.status === "passed" ? <Check size={13} className="mt-0.5 shrink-0 text-good" /> : t.status === "failed" ? <X size={13} className="mt-0.5 shrink-0 text-bad" /> : <CircleDashed size={13} className="mt-0.5 shrink-0 text-muted-foreground" />}
+                  <span className={t.status === "passed" ? "text-muted-foreground" : "text-foreground"}>{t.name}</span>
+                </span>
+                {fail && <pre className="ml-5 mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded border border-hairline bg-card p-2 text-[11px] text-bad">{fail.message}</pre>}
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      {r.ok &&
+        (sessionId ? (
+          <a
+            data-testid="session-return"
+            href={"#/s/" + sessionId}
+            className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+          >
+            Torna alla sessione <ArrowRight size={13} aria-hidden className="shrink-0 opacity-70" />
+          </a>
+        ) : (
+          <NextStep course={course} className="mt-2" />
+        ))}
+    </>
   );
 }
 
@@ -286,7 +301,7 @@ export function ExercisePage({ course, exercise, sessionId }: { course: string; 
           </div>
           <div className="min-h-0 flex-[2] overflow-y-auto border-t border-hairline bg-card/40 px-4 py-3" data-testid="console">
             <h2 className="mb-2 text-[11px] text-muted-foreground">Test</h2>
-            {result ? <Results r={result} /> : <p className="text-xs text-muted-foreground">Premi «Esegui test» (Ctrl/Cmd + Invio): i test sono traguardi da raggiungere in ordine.</p>}
+            {result ? <Results r={result} course={course} sessionId={sessionId} /> : <p className="text-xs text-muted-foreground">Premi «Esegui test» (Ctrl/Cmd + Invio): i test sono traguardi da raggiungere in ordine.</p>}
           </div>
         </section>
       </div>
