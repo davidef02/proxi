@@ -7,6 +7,7 @@ const repoRoot = path.resolve(import.meta.dirname, "../..");
 const FILES = [
   "app/web/src/pages/CoursePage.tsx",
   "app/web/src/components/NextAction.tsx",
+  "app/web/src/components/NextStep.tsx",
 ];
 
 describe("course page labels", () => {
