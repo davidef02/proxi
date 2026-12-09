@@ -80,6 +80,13 @@ async function mockCourse(page: Page) {
 const fold = (page: Page, title: string) =>
   page.locator("details").filter({ has: page.locator("summary", { hasText: title }) });
 
+async function mockAnkiOffline(page: Page) {
+  await page.route(
+    (u) => u.pathname === "/api/anki",
+    (r) => r.fulfill({ json: { online: false } }),
+  );
+}
+
 async function mockAnki(page: Page, due: number) {
   await page.route(
     (u) => u.pathname === "/api/anki" && u.searchParams.get("course") === "demo",
@@ -114,6 +121,7 @@ async function captureSessions(page: Page, open?: SessionSummary[]) {
 
 test("course page: one primary action, quiet subtext, secondary sections folded", async ({ page }) => {
   await mockCourse(page);
+  await mockAnkiOffline(page);
   await page.goto("/#/c/demo");
 
   // AC1: one primary button, quiet subtext with progress count and last study date.
@@ -187,6 +195,21 @@ test("AC4 (#87): the ⋯ menu starts the same sessions as before", async ({ page
   await expect(menu).toBeVisible();
   await expect(page.locator("header.topbar > div")).toHaveCount(1);
   expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Lezione libera", "Riorganizza corso", "Esercizi"]);
+  const mBox = (await menu.boundingBox())!;
+  const vp = page.viewportSize()!;
+  expect(mBox.y).toBeGreaterThan(0);
+  expect(mBox.x).toBeGreaterThanOrEqual(0);
+  expect(mBox.x + mBox.width).toBeLessThanOrEqual(vp.width);
+  for (const item of await menu.getByRole("menuitem").all()) {
+    const ib = (await item.boundingBox())!;
+    expect(ib.y).toBeGreaterThanOrEqual(36);
+    expect(
+      await page.evaluate(
+        ([x, y]) => document.elementFromPoint(x, y)?.getAttribute("role") === "menuitem",
+        [ib.x + ib.width / 2, ib.y + ib.height / 2],
+      ),
+    ).toBe(true);
+  }
 
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
@@ -247,6 +270,7 @@ test("AC2 (#87): a large backlog puts Ripasso first", async ({ page }) => {
 
 test("AC3 (#87): Continua resumes an open session, else starts one", async ({ page }) => {
   await inProgress(page);
+  await mockAnkiOffline(page);
   const now = new Date().toISOString();
   const open: SessionSummary[] = [
     {
@@ -300,6 +324,62 @@ test("AC3 (#87): Ripasso opens Anki", async ({ page }) => {
   await expect(page.getByRole("status").filter({ hasText: "Ripasso aperto in Anki." })).toBeVisible();
 });
 
+test("AC3 (#87): alt-action starts the lesson when Ripasso is primary, and errors surface as alerts", async ({ page }) => {
+  await inProgress(page);
+  await mockAnki(page, 12);
+  const holder = await captureSessions(page);
+  await page.goto("/#/c/demo");
+
+  await expect(page.getByTestId("alt-action")).toHaveText("oppure Continua · Il primo passo");
+  await page.getByTestId("alt-action").click();
+  await expect.poll(() => holder.body).toMatchObject({
+    kind: "teach",
+    course: "demo",
+    target: { mode: "existing", lessonPath: "courses/demo/lessons/01-il-primo-passo.html" },
+  });
+  await expect(page).toHaveURL(/#\/s\/e2e-fake$/);
+
+  await page.route("**/api/anki/review", (route) => route.fulfill({ status: 500, json: { error: "anki down" } }));
+  await page.route("**/api/sessions", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 500, json: { error: "session fail" } }) : route.fallback(),
+  );
+  await page.goto("/#/c/demo");
+
+  await page.getByTestId("next-action").click();
+  await expect(page.getByRole("alert").filter({ hasText: "anki down" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await expect(page.getByRole("status").filter({ hasText: "Ripasso aperto in Anki." })).toHaveCount(0);
+
+  await page.locator("header.topbar").getByRole("button", { name: "Altre azioni del corso" }).click();
+  await page.getByRole("menuitem", { name: "Lezione libera" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "session fail" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(1);
+});
+
+test("D2 (#87): an in-flight primary action disables ⋯ menu items too", async ({ page }) => {
+  await inProgress(page);
+  await mockAnkiOffline(page);
+  let release!: () => void;
+  const pending = new Promise<void>((r) => {
+    release = r;
+  });
+  await page.route("**/api/sessions", async (route) => {
+    if (route.request().method() === "POST") {
+      await pending;
+      return route.fulfill({ json: { id: "e2e-fake" } });
+    }
+    return route.fallback();
+  });
+  await page.goto("/#/c/demo");
+
+  await page.getByTestId("next-action").click();
+  await expect(page.getByTestId("next-action")).toBeDisabled();
+  await page.locator("header.topbar").getByRole("button", { name: "Altre azioni del corso" }).click();
+  await expect(page.getByRole("menuitem", { name: "Lezione libera" })).toBeDisabled();
+  release();
+  await expect(page).toHaveURL(/#\/s\/e2e-fake$/);
+});
+
 test("course page: no exercises, orphans or concepts → no accordions, exercise action still in the ⋯ menu", async ({ page }) => {
   const ex = page.waitForResponse((r) => r.url().endsWith("/api/exercises/demo"));
   const map = page.waitForResponse((r) => r.url().endsWith("/api/map"));
@@ -326,6 +406,7 @@ async function addAltro(page: Page) {
 
 test("course page in plan state: subtext shows plan count and date, menu hides Riorganizza corso", async ({ page }) => {
   await addAltro(page);
+  await mockAnkiOffline(page);
   const node: MapNode = {
     key: "altro/x#N1",
     course: "altro",

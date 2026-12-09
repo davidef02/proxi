@@ -145,4 +145,28 @@ test("lessonSubtext: formats start, continue, plan and optional lastStudied date
     lessonSubtext(planCourse, nextAction(planCourse), "2026-10-28T12:00:00.000Z"),
     "1/1 lezioni fatte · ultimo studio 28 ottobre",
   );
+
+  const orphanCourse = course([taught("A")], [taught("X", true)]);
+  assert.equal(lessonSubtext(orphanCourse, nextAction(orphanCourse)), "1/1 fatte");
+});
+
+test("actionView: newCards do not create a backlog and SMALL_BACKLOG boundary sums due + learning", () => {
+  const cont = nextAction(course([taught("A"), taught("B", true)]));
+  assert.deepEqual(actionView(cont, { online: true, due: 0, learning: 0, newCards: 7, deckExists: true }), {
+    rec: "lesson",
+    primary: "Continua · B",
+    alt: undefined,
+    ankiNote: "Niente da ripassare ora",
+  });
+  assert.deepEqual(actionView(cont, { online: true, due: 3, learning: 2, deckExists: true }), {
+    rec: "lesson",
+    primary: "Continua · B",
+    alt: "oppure Ripasso · 5 card",
+    ankiNote: undefined,
+  });
+  assert.deepEqual(actionView(cont, { online: true, due: 4, learning: 2, deckExists: true }), {
+    rec: "review",
+    primary: "Ripasso · 6 card",
+    alt: "oppure Continua · B",
+  });
 });
