@@ -30,7 +30,7 @@ use crate::anki_import::ImportRegistry;
 use crate::anki_status::{start_review, status_all, status_for_course, ReviewStart};
 use crate::claude::{self, ClaudeBin};
 use crate::claude_status;
-use crate::course_data::{course_deck_name_for, valid_course};
+use crate::course_data::{course_deck_name_for, valid_course, DECK_ROOT};
 use crate::courses::{self, CoursesError};
 use crate::data_root::{self, DataRootSource, DATA_ROOT_ENV};
 use crate::embeddings::{models_dir, EmbeddingConfig};
@@ -862,6 +862,15 @@ fn course_from_body(body: &Bytes) -> Result<String, Response> {
     Ok(course.expect("a required string"))
 }
 
+/// `{"course"?: <slug>}`: no `course` key is `None` (the whole `Proxi` deck); a present one is checked as in `course_from_body`.
+fn optional_course_from_body(body: &Bytes) -> Result<Option<String>, Response> {
+    let object = body_object(body)?;
+    if !object.contains_key("course") {
+        return Ok(None);
+    }
+    course_from_body(body).map(Some)
+}
+
 /// `GET /api/anki`: one course's deck, else every course (Hono's `c.req.query` reads the first one).
 async fn get_anki(
     State(state): State<Arc<AppState>>,
@@ -888,15 +897,23 @@ async fn get_anki(
 }
 
 async fn post_anki_review(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
-    let course = match course_from_body(&body) {
+    let course = match optional_course_from_body(&body) {
         Ok(course) => course,
         Err(response) => return response,
     };
-    let deck = course_deck_name_for(&state.data_root, &course);
+    let deck = match &course {
+        Some(course) => course_deck_name_for(&state.data_root, course),
+        None => DECK_ROOT.to_string(),
+    };
     match start_review(&state.anki, &deck).await {
         ReviewStart::Started => Json(json!({ "ok": true })).into_response(),
         ReviewStart::NoDeck => {
-            json_error(StatusCode::NOT_FOUND, "Nessun mazzo Anki per questo corso")
+            let message = if course.is_some() {
+                "Nessun mazzo Anki per questo corso"
+            } else {
+                "Nessun mazzo Proxi in Anki"
+            };
+            json_error(StatusCode::NOT_FOUND, message)
         }
         ReviewStart::Failed(error) => json_error(StatusCode::BAD_GATEWAY, &error),
     }

@@ -45,7 +45,7 @@ export const api = {
   courses: () => call<CourseOverview[]>("GET", "/api/courses"),
   standaloneLessons: () => call<CourseLesson[]>("GET", "/api/standalone-lessons"),
   anki: (course?: string) => call<AnkiStatusResponse>("GET", course ? "/api/anki?course=" + encodeURIComponent(course) : "/api/anki"),
-  ankiReview: (course: string) => call<{ ok: true }>("POST", "/api/anki/review", { course }),
+  ankiReview: (course?: string) => call<{ ok: true }>("POST", "/api/anki/review", course ? { course } : {}),
   ankiImport: (course: string) => call<AnkiImportResult>("POST", "/api/anki/import", { course }),
   limits: () => call<QuotaLimits | null>("GET", "/api/limits"),
   map: () => call<KnowledgeMap>("GET", "/api/map"),

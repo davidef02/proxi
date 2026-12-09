@@ -175,6 +175,40 @@ async fn review_opens_the_deck_and_maps_the_errors() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn review_without_course_opens_the_root_deck() {
+    let fixture = Fixture::new("anki-routes-review-root");
+    let fake = FakeAnki::start(open_state()).await;
+    let server = fixture.start(&fake.url).await;
+    let client = Client::new();
+
+    let started = post(&client, &server, "/api/anki/review", "{}").await;
+    assert_eq!(started.status(), StatusCode::OK);
+    assert_eq!(text(started).await, r#"{"ok":true}"#);
+    assert_eq!(
+        fake.requests(),
+        vec![
+            json!({"action": "deckNamesAndIds", "version": 6}),
+            json!({"action": "getDeckStats", "version": 6, "params": {"decks": ["Proxi"]}}),
+            json!({"action": "guiDeckReview", "version": 6, "params": {"name": "Proxi"}}),
+        ]
+    );
+
+    let null_course = post(&client, &server, "/api/anki/review", r#"{"course":null}"#).await;
+    assert_eq!(null_course.status(), StatusCode::BAD_REQUEST);
+    let bad_course = post(&client, &server, "/api/anki/review", r#"{"course":"Bad"}"#).await;
+    assert_eq!(bad_course.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        fake.actions(),
+        ["deckNamesAndIds", "getDeckStats", "guiDeckReview"]
+    );
+
+    fake.update(|state| state.deck_names_and_ids = Some(json!({"Default": 4})));
+    let missing = post(&client, &server, "/api/anki/review", "{}").await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(text(missing).await, r#"{"error":"Nessun mazzo Proxi in Anki"}"#);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn import_writes_the_node_golden_and_the_second_run_adds_nothing() {
     let fixture = Fixture::new("anki-routes-import");
     let mut state = FakeState::default();

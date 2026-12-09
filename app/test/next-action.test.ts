@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actionView, findOpenSession, lessonSubtext, nextAction, recommend, type NextAction } from "../web/src/next-action.ts";
+import { actionView, courseOfPath, deckReviewLabel, findOpenSession, lessonSubtext, markLessonDone, nextAction, recommend, type NextAction } from "../web/src/next-action.ts";
 import type { CourseLesson, CourseOverview, SessionConfig, SessionSummary } from "../shared/protocol.ts";
 
 const taught = (title: string, inProgress = false): CourseLesson => ({ title, slug: title, lessonPath: `courses/c/lessons/${title}.html`, inProgress });
@@ -169,4 +169,41 @@ test("actionView: newCards do not create a backlog and SMALL_BACKLOG boundary su
     primary: "Ripasso · 6 card",
     alt: "oppure Continua · B",
   });
+});
+
+test("courseOfPath: extracts course slug from courses/<slug>/... and ignores other paths", () => {
+  assert.equal(courseOfPath("courses/demo/lessons/01-a.html"), "demo");
+  assert.equal(courseOfPath("courses/demo/reference/x.html"), "demo");
+  assert.equal(courseOfPath("courses/lezioni-singole/lessons/0002-e.html"), "lezioni-singole");
+  assert.equal(courseOfPath("notes/x.html"), undefined);
+});
+
+test("markLessonDone: marks an in-progress, stale planned, or orphan lesson done without mutating", () => {
+  const base = course([taught("A"), taught("B", true), todo("C")]);
+  assert.equal(markLessonDone(base, undefined), base);
+
+  const doneB = markLessonDone(base, "courses/c/lessons/B.html");
+  const nextAfterB = nextAction(doneB);
+  assert.equal(nextAfterB.kind, "start");
+  assert.equal(nextAfterB.lessonTitle, "C");
+  assert.equal(lessonSubtext(doneB, nextAfterB), "Lezione 3 di 3 · 2 fatte");
+
+  const staleDone = markLessonDone(course([taught("A"), todo("B"), todo("C")]), "courses/c/lessons/0002-B.html");
+  assert.equal(staleDone.lessons[1].lessonPath, "courses/c/lessons/0002-B.html");
+  assert.equal(staleDone.lessons[1].inProgress, false);
+  const nextAfterStale = nextAction(staleDone);
+  assert.equal(nextAfterStale.kind, "start");
+  assert.equal(nextAfterStale.heading, "Inizia la lezione 3");
+  assert.equal(nextAfterStale.lessonTitle, "C");
+
+  const orphanDone = markLessonDone(course([taught("A"), todo("B")], [taught("X", true)]), "courses/c/lessons/X.html");
+  assert.notEqual(nextAction(orphanDone).kind, "continue");
+
+  assert.deepEqual(nextAction(markLessonDone(base, "courses/c/lessons/9999-missing.html")), nextAction(base));
+});
+
+test("deckReviewLabel: formats positive due + learning count and hides zero/offline", () => {
+  assert.equal(deckReviewLabel(undefined), undefined);
+  assert.equal(deckReviewLabel({ due: 0, learning: 0 }), undefined);
+  assert.equal(deckReviewLabel({ due: 3, learning: 1 }), "Ripasso · 4 card");
 });
