@@ -17,6 +17,8 @@ interface Data {
   sync?: SyncStatus;
   /** Per-course Anki due counts; undefined while Anki is offline (badges hide). */
   ankiByCourse?: Record<string, AnkiCourseStats>;
+  /** Whole Proxi deck counts (root deck, as Anki shows); undefined while Anki is offline. */
+  ankiTotals?: AnkiCourseStats;
   setSync(s: SyncStatus): void;
   error?: string;
   reload(): void;
@@ -39,6 +41,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusResponse>();
   const [sync, setSync] = useState<SyncStatus>();
   const [ankiByCourse, setAnkiByCourse] = useState<Record<string, AnkiCourseStats>>();
+  const [ankiTotals, setAnkiTotals] = useState<AnkiCourseStats>();
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const openSettings = useCallback((section: SettingsSection = "generali") => setSettingsSection(section), []);
   const closeSettings = useCallback(() => setSettingsSection(null), []);
@@ -74,8 +77,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const loadAnki = useCallback(() => {
     const n = ++seq.current.anki;
     api.anki()
-      .then((r) => { if (n === seq.current.anki) setAnkiByCourse(r.online ? r.byCourse : undefined); })
-      .catch(() => { if (n === seq.current.anki) setAnkiByCourse(undefined); });
+      .then((r) => {
+        if (n !== seq.current.anki) return;
+        setAnkiByCourse(r.online ? r.byCourse : undefined);
+        setAnkiTotals(r.online ? { due: r.due ?? 0, learning: r.learning ?? 0, newCards: r.newCards ?? 0 } : undefined);
+      })
+      .catch(() => {
+        if (n !== seq.current.anki) return;
+        setAnkiByCourse(undefined);
+        setAnkiTotals(undefined);
+      });
   }, []);
   const reload = useCallback(() => { loadCourses(); loadStandalone(); loadSessions(); loadAnki(); }, [loadCourses, loadStandalone, loadSessions, loadAnki]);
 
@@ -117,5 +128,5 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => { off(); window.removeEventListener("focus", onFocus); Object.values(t).forEach(clearTimeout); };
   }, [reload, loadCourses, loadStandalone, loadSessions, loadJobs, loadUpdate, loadSync, loadAnki, soon]);
 
-  return <Ctx.Provider value={{ courses, standaloneLessons, sessions, jobs, limits, updateStatus, sync, setSync, error, reload, settingsSection, openSettings, closeSettings, ankiByCourse }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ courses, standaloneLessons, sessions, jobs, limits, updateStatus, sync, setSync, error, reload, settingsSection, openSettings, closeSettings, ankiByCourse, ankiTotals }}>{children}</Ctx.Provider>;
 }

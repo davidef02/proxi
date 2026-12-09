@@ -118,3 +118,28 @@ export function findOpenSession(sessions: SessionSummary[], config: SessionConfi
     return st?.mode === "planned" && st.title === t.title;
   });
 }
+
+export function courseOfPath(path: string): string | undefined {
+  return /^courses\/([^/]+)\//.exec(path)?.[1];
+}
+
+/** Optimistically counts a lesson finished in this session as done before /api/courses catches up. */
+export function markLessonDone(course: CourseOverview, lessonPath?: string): CourseOverview {
+  if (!lessonPath) return course;
+  const file = (lessonPath.split("/").pop() ?? lessonPath).replace(/\.html$/, "").replace(/^\d+-/, "");
+  let matched = false;
+  const mark = (l: CourseLesson): CourseLesson => {
+    if (matched) return l;
+    if (l.lessonPath === lessonPath || (!l.lessonPath && l.slug === file)) {
+      matched = true;
+      return { ...l, lessonPath, inProgress: false };
+    }
+    return l;
+  };
+  return { ...course, lessons: course.lessons.map(mark), orphans: course.orphans.map(mark) };
+}
+
+export function deckReviewLabel(totals?: { due: number; learning: number }): string | undefined {
+  const n = (totals?.due ?? 0) + (totals?.learning ?? 0);
+  return n > 0 ? `Ripasso · ${n} card` : undefined;
+}

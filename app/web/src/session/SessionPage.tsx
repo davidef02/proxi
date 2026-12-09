@@ -36,6 +36,7 @@ export function SessionPage({ id }: { id: string }) {
             live={s.status === "running" || s.status === "starting"}
             items={s.items}
             sessionId={id}
+            course={s.config.course}
             pendingId={pending?.requestId}
             hideNotice={s.status === "error" ? s.lastError : undefined}
           />

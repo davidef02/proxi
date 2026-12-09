@@ -1,8 +1,8 @@
-// The course page's one primary action (Continua / Inizia / Pianifica or Ripasso, by recommend()), the other as quiet text, one muted line; reusable on other screens.
+// The course page's one primary action (Continua / Inizia / Pianifica or Ripasso, by recommend()), the other as quiet text, one muted line; reused at the end of lessons, Sintesi, exercises and the FinishCard.
 import { ArrowRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api.ts";
-import { actionView, lessonSubtext, nextAction } from "../next-action.ts";
+import { actionView, lessonSubtext, markLessonDone, nextAction } from "../next-action.ts";
 import { BrailleSpinner } from "../shell/BrailleSpinner.tsx";
 import { useSessionStarter } from "../shell/start.ts";
 import type { AnkiStatusResponse, CourseOverview } from "../../../shared/protocol.ts";
@@ -10,10 +10,13 @@ import type { AnkiStatusResponse, CourseOverview } from "../../../shared/protoco
 export function NextAction({
   course,
   lastStudied,
+  finishedLessonPath,
   starter,
 }: {
   course: CourseOverview;
   lastStudied?: string;
+  /** Lesson just finished in this session: counted done before `/api/courses` refreshes. */
+  finishedLessonPath?: string;
   starter?: ReturnType<typeof useSessionStarter>;
 }) {
   const [anki, setAnki] = useState<AnkiStatusResponse | undefined>();
@@ -37,7 +40,8 @@ export function NextAction({
     };
   }, [course.slug]);
 
-  const next = nextAction(course);
+  const shown = useMemo(() => markLessonDone(course, finishedLessonPath), [course, finishedLessonPath]);
+  const next = nextAction(shown);
   const view = actionView(next, anki);
   const onLesson = () => {
     setReviewMsg(undefined);
@@ -78,7 +82,7 @@ export function NextAction({
         )}
       </div>
       <p data-testid="action-subtext" className="mt-2 text-xs text-muted-foreground">
-        {[lessonSubtext(course, next, lastStudied), view.ankiNote].filter(Boolean).join(" · ")}
+        {[lessonSubtext(shown, next, lastStudied), view.ankiNote].filter(Boolean).join(" · ")}
       </p>
       {reviewMsg && (
         <p role="status" className="mt-2 text-xs text-muted-foreground">

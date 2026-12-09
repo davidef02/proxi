@@ -199,6 +199,21 @@ describe("GET /api/anki", () => {
 });
 
 describe("POST /api/anki/review", () => {
+  it("opens the whole Proxi deck without a course", async () => {
+    await withMock(openAnki(), async (mock, url) => {
+      await withServer(url, async (server) => {
+        const res = await post(server, "/api/anki/review", {});
+        assert.equal(res.status, 200);
+        assert.equal(await res.text(), '{"ok":true}');
+        assert.deepEqual(actions(mock), [
+          { action: "deckNamesAndIds", version: 6, params: undefined },
+          { action: "getDeckStats", version: 6, params: { decks: ["Proxi"] } },
+          { action: "guiDeckReview", version: 6, params: { name: "Proxi" } },
+        ]);
+      });
+    });
+  });
+
   it("opens the course deck in Anki", async () => {
     await withMock(openAnki(), async (mock, url) => {
       await withServer(url, async (server) => {
@@ -243,6 +258,10 @@ describe("POST /api/anki/review", () => {
         const bad = await post(server, "/api/anki/review", { course: "Bad" });
         assert.equal(bad.status, 400);
         assert.equal(typeof ((await bad.json()) as { error: unknown }).error, "string");
+
+        const nullCourse = await post(server, "/api/anki/review", { course: null });
+        assert.equal(nullCourse.status, 400);
+        assert.equal(typeof ((await nullCourse.json()) as { error: unknown }).error, "string");
 
         const broken = await post(server, "/api/anki/review", "{");
         assert.equal(broken.status, 400);
