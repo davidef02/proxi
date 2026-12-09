@@ -7,10 +7,19 @@ import { BrailleSpinner } from "../shell/BrailleSpinner.tsx";
 import { useSessionStarter } from "../shell/start.ts";
 import type { AnkiStatusResponse, CourseOverview } from "../../../shared/protocol.ts";
 
-export function NextAction({ course, lastStudied }: { course: CourseOverview; lastStudied?: string }) {
+export function NextAction({
+  course,
+  lastStudied,
+  starter,
+}: {
+  course: CourseOverview;
+  lastStudied?: string;
+  starter?: ReturnType<typeof useSessionStarter>;
+}) {
   const [anki, setAnki] = useState<AnkiStatusResponse | undefined>();
   const [reviewMsg, setReviewMsg] = useState<string>();
-  const { busy, fail, run, go } = useSessionStarter();
+  const ownStarter = useSessionStarter();
+  const { busy, fail, run, go } = starter ?? ownStarter;
 
   useEffect(() => {
     setAnki(undefined);

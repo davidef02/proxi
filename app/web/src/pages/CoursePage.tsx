@@ -233,8 +233,7 @@ export function CoursePage({ slug }: { slug: string }) {
       <h1 className="font-prose text-[26px] font-semibold leading-tight">{course.title}</h1>
       {course.destination && <p className="mt-2 max-w-[60ch] font-prose text-[15px] leading-relaxed text-muted-foreground">{course.destination}</p>}
 
-      <NextAction course={course} lastStudied={lastStudied} />
-      {menu.fail && <p role="alert" className="mt-3 text-xs text-bad">{menu.fail}</p>}
+      <NextAction course={course} lastStudied={lastStudied} starter={menu} />
       <CourseMenu course={course} showReplan={nextAction(course).kind !== "plan"} busy={menu.busy} onPick={(c) => void menu.go(c)} />
 
       <Reinforce nodes={courseNodes} />
