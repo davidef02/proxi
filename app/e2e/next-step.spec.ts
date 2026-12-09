@@ -227,6 +227,11 @@ test("AC1 Sintesi end shows the course step; Ripasso primary posts the course re
 });
 
 test("AC2 passed exercise shows the course step, failing run shows none", async ({ page }) => {
+  // Mock the course explicitly: earlier specs (breadcrumb, layout) run real teach sessions on the shared
+  // fixture server, which leaves lesson 1 in progress there.
+  await courses(page, (demo) => {
+    demo.lessons = demo.lessons.map((l) => ({ ...l, lessonPath: undefined, inProgress: false }));
+  });
   await ankiOffline(page);
   await mockExerciseWorkspace(page);
   await mockExerciseRun(page, { ok: false, passed: 1, failed: 1, failures: [{ name: "b", message: "x" }] });
