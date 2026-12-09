@@ -11,11 +11,3 @@ body > div[role="dialog"] *,
 body > div.fixed * {
   border-color: var(--border);
 }
-@keyframes chrome-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-.graph-chrome-fade-in { animation: chrome-fade-in 200ms ease-out; }
-@media (prefers-reduced-motion: reduce) {
-  .graph-chrome-fade-in { animation: none; }
-}
