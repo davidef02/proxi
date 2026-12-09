@@ -175,9 +175,12 @@ test("top bar map commands, quiet canvas, overlays and route cleanup", async ({ 
   await expect(bar.getByRole("button", { name: "Cerca nodi" })).toBeVisible();
   await expect(bar.getByRole("button", { name: "Catene" })).toBeVisible();
   await expect(bar.getByTestId("update-map")).toBeVisible();
+  await expect(bar.getByTestId("update-map")).toBeDisabled();
+  await expect(bar.getByTestId("update-map")).toHaveAccessibleName("Aggiorno…");
   await expect(bar.getByRole("button", { name: "Impostazioni della mappa" })).toBeVisible();
 
   await expect(page.getByText("fondamenta → concetti derivati")).toHaveCount(0);
+  await expect(page.getByText(/^Prossima/)).toHaveCount(0);
   const mapRoot = page.locator(".map-root");
   await expect(mapRoot.getByText("Estrazione mappa")).toHaveCount(0);
   await expect(mapRoot.getByRole("button")).toHaveCount(0);
@@ -247,6 +250,27 @@ test("top bar expandable search filters visible nodes", async ({ page }) => {
   expect(drawn).not.toContain("Primo passo");
   expect(drawn).not.toContain("Progresso");
 
+  // Active query stays open on canvas click; clearing restores all nodes.
+  await page.locator(".map-root canvas").click({ position: { x: 20, y: 20 } });
+  await expect(input).toBeVisible();
+  await expect(input).toHaveValue("Secondo passo");
+
+  await page.evaluate(() => {
+    (window as unknown as { __texts: string[] }).__texts = [];
+  });
+  await bar.getByRole("button", { name: "Cancella ricerca" }).click();
+  await expect(input).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __texts: string[] }).__texts))
+    .toEqual(expect.arrayContaining(["Primo passo", "Secondo passo", "Progresso"]));
+
+  // Empty search collapses on outside click.
+  await bar.getByRole("button", { name: "Cerca nodi" }).click();
+  await expect(input).toBeVisible();
+  await page.locator(".map-root canvas").click({ position: { x: 20, y: 20 } });
+  await expect(input).toHaveCount(0);
+
+  await bar.getByRole("button", { name: "Cerca nodi" }).click();
   await input.fill("nessun-match-xyz");
   await expect(bar.getByText("Nessun nodo corrisponde.")).toBeVisible();
   expect((await bar.boundingBox())!.height).toBe(36);
@@ -259,11 +283,13 @@ test("top bar expandable search filters visible nodes", async ({ page }) => {
 test("Aggiorna mappa disabled without pending sources, triggers extraction when pending, and empty map shows only update", async ({ page }) => {
   let sources: Array<Record<string, unknown>> = [];
   let extractCalls = 0;
+  let extractFail = false;
   let emptyGraph = false;
 
   await page.route("**/api/graph/sources", (route) => route.fulfill({ json: sources }));
   await page.route("**/api/graph/extract", (route) => {
     extractCalls++;
+    if (extractFail) return route.fulfill({ status: 500, json: { error: "Estrazione fallita" } });
     return route.fulfill({ json: { jobs: [] } });
   });
   await page.route("**/api/graph", async (route) => {
@@ -307,6 +333,11 @@ test("Aggiorna mappa disabled without pending sources, triggers extraction when 
   await expect(update).toHaveAccessibleName("Aggiorna mappa (1)");
   await update.click();
   await expect.poll(() => extractCalls).toBe(1);
+
+  extractFail = true;
+  await update.click();
+  await expect(page.locator(".map-root").getByRole("alert")).toContainText("Estrazione fallita");
+  expect((await bar.boundingBox())!.height).toBe(36);
 
   emptyGraph = true;
   await page.reload();
