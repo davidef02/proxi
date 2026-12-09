@@ -279,14 +279,8 @@ export function GraphView() {
 	useEffect(() => {
 		if (searchOpen) searchInputRef.current?.focus();
 	}, [searchOpen]);
-	useEffect(() => {
-		if (!searchOpen || query !== "") return;
-		const onPointerDown = (e: PointerEvent) => {
-			if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) setSearchOpen(false);
-		};
-		document.addEventListener("pointerdown", onPointerDown);
-		return () => document.removeEventListener("pointerdown", onPointerDown);
-	}, [searchOpen, query]);
+	const closeSearch = useCallback(() => setSearchOpen(false), []);
+	usePopoverDismiss(searchWrapRef, searchOpen && query === "", closeSearch);
 
 	// ── context menu + delete ──
 	const [ctxNode, setCtxNode] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
