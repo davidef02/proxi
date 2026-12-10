@@ -445,6 +445,13 @@ for (const h of [800, 550] as const) {
     expect(m.h).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
 
+    // Typing a free answer clears a pressed "Non lo so" (the typed text is the answer).
+    const noIdea = dock.getByRole("button", { name: "Non lo so" });
+    await noIdea.click();
+    await expect(noIdea).toHaveAttribute("aria-pressed", "true");
+    await dock.getByLabel("La tua risposta").fill("Per la diffusione della luce");
+    await expect(noIdea).toHaveAttribute("aria-pressed", "false");
+
     await dock.getByLabel("La tua risposta").fill("parola ".repeat(300));
     m = await noScroll(page);
     expect(m.v).toBeLessThanOrEqual(1);
