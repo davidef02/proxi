@@ -3,6 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api.ts";
 import { deckReviewLabel } from "../next-action.ts";
+import { ANKI_GUIDE_HREF, ANKI_GUIDE_TITLE } from "../router.ts";
 import { BrailleSpinner } from "../shell/BrailleSpinner.tsx";
 import { STANDALONE_COURSE } from "../shell/breadcrumb.ts";
 import { useData } from "../shell/data.tsx";
@@ -40,22 +41,31 @@ function DeckReview({ className }: { className?: string }) {
     <div className={className}>
       <section className="mt-6">
         {label && (
-          <button
-            type="button"
-            data-testid="next-action"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                setMsg(undefined);
-                await api.ankiReview();
-                setMsg("Ripasso aperto in Anki.");
-              })
-            }
-            className="inline-flex max-w-full items-center gap-2 rounded-md bg-primary px-4 py-2 text-left text-sm font-medium text-primary-foreground break-words hover:opacity-90 disabled:opacity-60"
-          >
-            {label}
-            {busy ? <BrailleSpinner /> : <ArrowRight size={13} aria-hidden className="shrink-0 opacity-70" />}
-          </button>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
+            <button
+              type="button"
+              data-testid="next-action"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  setMsg(undefined);
+                  await api.ankiReview();
+                  setMsg("Ripasso aperto in Anki.");
+                })
+              }
+              className="inline-flex max-w-full items-center gap-2 rounded-md bg-primary px-4 py-2 text-left text-sm font-medium text-primary-foreground break-words hover:opacity-90 disabled:opacity-60"
+            >
+              {label}
+              {busy ? <BrailleSpinner /> : <ArrowRight size={13} aria-hidden className="shrink-0 opacity-70" />}
+            </button>
+            <a
+              href={ANKI_GUIDE_HREF}
+              data-testid="anki-guide-link"
+              className="text-xs text-muted-foreground break-words hover:text-foreground hover:underline"
+            >
+              {ANKI_GUIDE_TITLE}
+            </a>
+          </div>
         )}
         {msg && (
           <p role="status" className="mt-2 text-xs text-muted-foreground">

@@ -46,6 +46,8 @@ Build the options so evenness is automatic:
 3. No asymmetric bolding, no plain text mixed with LaTeX across options. If you can still tell the right option without knowing the subject, regenerate.
 4. Free answers exist only through this card with a free `type` (see below), never as a plain chat question. Whatever the type, the question must be answerable by reasoning from what he has seen, and prefer application over recall.
 
+Which question type fits a step, and the rule that every lesson mixes a new concept with an earlier one, are in "Question types" of the pedagogy reference (included below in teach and plan sessions). In this app every graded question is still one `mcp__app__quiz` call.
+
 Example (derivative, kind `check`):
 
 ```json

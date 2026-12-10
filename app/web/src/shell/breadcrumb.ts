@@ -1,5 +1,5 @@
 // Pure path calculation for the top-bar breadcrumb from the current route and shared app data.
-import type { Route } from "../router.ts";
+import { ANKI_GUIDE_TITLE, type Route } from "../router.ts";
 import type { CourseLesson, CourseOverview, SessionSummary } from "../../../shared/protocol.ts";
 import { APP_NAME } from "../../../shared/identity.mjs";
 
@@ -48,6 +48,8 @@ export function breadcrumbSegments(route: Route, data: PathData, leaf?: string):
   switch (route.name) {
     case "home":
       return [root];
+    case "ankiGuide":
+      return [root, { label: ANKI_GUIDE_TITLE }];
     case "course":
       return [root, { label: courseTitle(data, route.slug) }];
     case "lesson":
