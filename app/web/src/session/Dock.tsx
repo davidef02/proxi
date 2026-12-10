@@ -123,6 +123,7 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
         setReadingThinking((prev) => (prev.trim() ? prev.trim() + " " + speech : speech));
       } else if (typingRef.current) {
         setText((prev) => (prev.trim() ? prev.trim() + " " + speech : speech));
+        setDontKnow(false);
       } else {
         setNote((prev) => (prev.trim() ? prev.trim() + " " + speech : speech));
       }
@@ -278,7 +279,10 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
               disabled={busy}
               aria-label="La tua risposta"
               placeholder={input.type ? FREE_PLACEHOLDER[input.type] : undefined}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value);
+                if (e.target.value.trim()) setDontKnow(false);
+              }}
             />
           </div>
           <fieldset disabled={busy} className="mt-3 space-y-1.5">

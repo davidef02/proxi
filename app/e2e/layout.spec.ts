@@ -296,6 +296,50 @@ test("turn error: non-retryable error shown once without Riprova", async ({ page
   await expect(page.getByRole("button", { name: "Riprova" })).toHaveCount(0);
 });
 
+/** Serves a fixed session snapshot: the GET route answers it and the session SSE stream emits it once. */
+async function mockSessionSnapshot(page: Page, id: string, state: Record<string, unknown>) {
+  await page.route(`**/api/sessions/${id}`, (route) => route.fulfill({ json: state }));
+  await page.addInitScript(
+    ({ sessionId, snapshot }) => {
+      const NativeEventSource = window.EventSource;
+      window.EventSource = class extends EventTarget {
+        readonly url: string;
+        readonly withCredentials: boolean;
+        readonly readyState = 1;
+        readonly CONNECTING = 0;
+        readonly OPEN = 1;
+        readonly CLOSED = 2;
+        onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
+        onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
+        onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
+        private inner: EventSource | null = null;
+        constructor(url: string | URL, init?: EventSourceInit) {
+          super();
+          const s = String(url);
+          this.url = s;
+          this.withCredentials = Boolean(init?.withCredentials);
+          if (!s.endsWith(`/api/sessions/${sessionId}/events`)) {
+            this.inner = new NativeEventSource(url, init);
+            this.inner.onopen = (ev) => this.onopen?.call(this as unknown as EventSource, ev);
+            this.inner.onmessage = (ev) => this.onmessage?.call(this as unknown as EventSource, ev);
+            this.inner.onerror = (ev) => this.onerror?.call(this as unknown as EventSource, ev);
+            return;
+          }
+          queueMicrotask(() => {
+            const ev = new MessageEvent("message", { data: JSON.stringify({ type: "snapshot", state: snapshot }) });
+            this.onmessage?.call(this as unknown as EventSource, ev);
+            this.dispatchEvent(ev);
+          });
+        }
+        close() {
+          this.inner?.close();
+        }
+      } as unknown as typeof EventSource;
+    },
+    { sessionId: id, snapshot: state },
+  );
+}
+
 test("turn error: stays visible above a pending dock card when composer is hidden", async ({ page }) => {
   const id = "e2e-pending-error";
   const state = {
@@ -343,46 +387,7 @@ test("turn error: stays visible above a pending dock card when composer is hidde
     ],
   };
 
-  await page.route(`**/api/sessions/${id}`, (route) => route.fulfill({ json: state }));
-  await page.addInitScript(
-    ({ sessionId, snapshot }) => {
-      const NativeEventSource = window.EventSource;
-      window.EventSource = class extends EventTarget {
-        readonly url: string;
-        readonly withCredentials: boolean;
-        readonly readyState = 1;
-        readonly CONNECTING = 0;
-        readonly OPEN = 1;
-        readonly CLOSED = 2;
-        onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
-        onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
-        onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
-        private inner: EventSource | null = null;
-        constructor(url: string | URL, init?: EventSourceInit) {
-          super();
-          const s = String(url);
-          this.url = s;
-          this.withCredentials = Boolean(init?.withCredentials);
-          if (!s.endsWith(`/api/sessions/${sessionId}/events`)) {
-            this.inner = new NativeEventSource(url, init);
-            this.inner.onopen = (ev) => this.onopen?.call(this as unknown as EventSource, ev);
-            this.inner.onmessage = (ev) => this.onmessage?.call(this as unknown as EventSource, ev);
-            this.inner.onerror = (ev) => this.onerror?.call(this as unknown as EventSource, ev);
-            return;
-          }
-          queueMicrotask(() => {
-            const ev = new MessageEvent("message", { data: JSON.stringify({ type: "snapshot", state: snapshot }) });
-            this.onmessage?.call(this as unknown as EventSource, ev);
-            this.dispatchEvent(ev);
-          });
-        }
-        close() {
-          this.inner?.close();
-        }
-      } as unknown as typeof EventSource;
-    },
-    { sessionId: id, snapshot: state },
-  );
+  await mockSessionSnapshot(page, id, state);
 
   await page.goto(`/#/s/${id}`);
   await expect(page.getByText("Quanto fa 1+1?")).toBeVisible();
@@ -524,46 +529,7 @@ test("a quiz answered before free answers renders as before", async ({ page }) =
     ],
   };
 
-  await page.route(`**/api/sessions/${id}`, (route) => route.fulfill({ json: state }));
-  await page.addInitScript(
-    ({ sessionId, snapshot }) => {
-      const NativeEventSource = window.EventSource;
-      window.EventSource = class extends EventTarget {
-        readonly url: string;
-        readonly withCredentials: boolean;
-        readonly readyState = 1;
-        readonly CONNECTING = 0;
-        readonly OPEN = 1;
-        readonly CLOSED = 2;
-        onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
-        onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
-        onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
-        private inner: EventSource | null = null;
-        constructor(url: string | URL, init?: EventSourceInit) {
-          super();
-          const s = String(url);
-          this.url = s;
-          this.withCredentials = Boolean(init?.withCredentials);
-          if (!s.endsWith(`/api/sessions/${sessionId}/events`)) {
-            this.inner = new NativeEventSource(url, init);
-            this.inner.onopen = (ev) => this.onopen?.call(this as unknown as EventSource, ev);
-            this.inner.onmessage = (ev) => this.onmessage?.call(this as unknown as EventSource, ev);
-            this.inner.onerror = (ev) => this.onerror?.call(this as unknown as EventSource, ev);
-            return;
-          }
-          queueMicrotask(() => {
-            const ev = new MessageEvent("message", { data: JSON.stringify({ type: "snapshot", state: snapshot }) });
-            this.onmessage?.call(this as unknown as EventSource, ev);
-            this.dispatchEvent(ev);
-          });
-        }
-        close() {
-          this.inner?.close();
-        }
-      } as unknown as typeof EventSource;
-    },
-    { sessionId: id, snapshot: state },
-  );
+  await mockSessionSnapshot(page, id, state);
 
   await page.goto(`/#/s/${id}`);
   await expect(page.getByText("Corretta", { exact: true })).toBeVisible();
