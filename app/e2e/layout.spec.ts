@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+// Chromium's fake media device stands in for the microphone; only the dictation test listens to it.
+test.use({
+  launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+  permissions: ["microphone"],
+});
+
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
 const PLAN = {
   topic: "Demo topic",
@@ -544,4 +550,41 @@ test("a quiz answered before free answers renders as before", async ({ page }) =
   await expect(page.getByText("Fa 2.")).toBeVisible();
   await expect(page.getByText("Sicurezza 80%")).toBeVisible();
   await expect(page.getByText("In attesa di correzione")).toHaveCount(0);
+});
+
+test.describe("dictation on a free answer", () => {
+  test("dictation on a free answer: Ctrl+D records, the transcript fills the text area, the grade lands", async ({ page }) => {
+    await page.route("**/api/transcribe", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ text: "Per la diffusione della luce" }) }),
+    );
+    await freshSession(page);
+    await send(
+      page,
+      "FAKE:tool:quiz:" +
+        b64({
+          kind: "probe",
+          type: "explain",
+          question: "Perché il cielo è blu?",
+          explanation: "Diffusione di Rayleigh.",
+        }),
+    );
+    const dock = page.locator("[data-dock]");
+    const textArea = dock.getByLabel("La tua risposta");
+    await expect(textArea).toBeVisible();
+
+    await dock.getByRole("button", { name: "Dettatura vocale (Ctrl+D)" }).click();
+    await dock.getByRole("button", { name: "Ferma registrazione" }).click();
+    await expect(textArea).toHaveValue("Per la diffusione della luce", { timeout: 15_000 });
+    await expect(dock.getByRole("button", { name: "Non lo so" })).toHaveAttribute("aria-pressed", "false");
+
+    await dock.getByRole("button", { name: /Invia/ }).click();
+    await expect(page.getByText("In attesa di correzione")).toBeVisible();
+    await send(
+      page,
+      "FAKE:tool:grade_answer:" +
+        b64({ outcome: "partial", diagnosis: "Manca la lunghezza d'onda." }),
+    );
+    await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
+    await expect(page.getByText("Manca la lunghezza d'onda.")).toBeVisible();
+  });
 });
