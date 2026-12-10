@@ -138,6 +138,15 @@ pub trait ToolHost: Send + Sync {
     fn open_problem(&self, item: Value) -> Option<String>;
     /// The open problem, if any: `(id, input)`.
     fn take_problem(&self) -> Option<(String, Value)>;
+    /// The answered free-answer quiz item still waiting for `grade_answer` (`input`, `result`), if any.
+    fn ungraded_quiz(&self) -> Option<Value> {
+        None
+    }
+    /// Under one lock: merges `util::apply_grade` into the ungraded quiz item's `result`, shows the
+    /// updated card and returns the settled item; `None` when nothing waits for a grade.
+    fn settle_ungraded(&self, _outcome: &str, _diagnosis: &str) -> Option<Value> {
+        None
+    }
     /// Pushes the interactive card and waits for the learner's answer.
     fn request(&self, item: Value) -> Result<oneshot::Receiver<Result<Value, Cancelled>>, Cancelled>;
     /// Pushes or upserts a non-blocking item; returns its id.

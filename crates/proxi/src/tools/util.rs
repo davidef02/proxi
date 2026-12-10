@@ -15,6 +15,9 @@ use crate::tools::{ToolHost, ToolOutcome};
 /// Node's message for an interrupted card; the tool answers it as an error result.
 pub const CANCELLED: &str = "The learner dismissed the question (session interrupted).";
 
+/// Refusal message when `quiz` or `finish_lesson` is called before grading the last free answer.
+pub const UNGRADED: &str = "A free answer is still ungraded: call grade_answer (outcome, diagnosis) first, then ask the next quiz or finish the lesson.";
+
 /// Node's `json(o)`: the result is a JSON string for the engine to read.
 pub fn json(v: &Value) -> ToolOutcome {
     ToolOutcome::ok(serde_json::to_string(v).expect("a JSON value serialises"))
@@ -193,6 +196,93 @@ pub fn grade_quiz(input: &Value, answer: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The quiz card type (`"mcq"` when absent or not a string).
+pub fn quiz_type(input: &Value) -> &str {
+    input.get("type").and_then(Value::as_str).unwrap_or("mcq")
+}
+
+/// Whether the quiz is one of the tutor-graded free-answer types.
+pub fn is_free_quiz(input: &Value) -> bool {
+    quiz_type(input) != "mcq"
+}
+
+/// Grades an answer at submission time: `mcq` as before; free types grade `dontKnow` and revealed
+/// `short-answer` choices immediately, and leave typed answers awaiting `grade_answer`.
+pub fn settle_answer(input: &Value, answer: &Value) -> Value {
+    if !is_free_quiz(input) {
+        return grade_quiz(input, answer);
+    }
+    let mut out = match answer.as_object() {
+        Some(object) => object.clone(),
+        None => Map::new(),
+    };
+    if js::truthy(answer.get("dontKnow")) {
+        out.insert("outcome".to_string(), Value::String("wrong".to_string()));
+        out.insert("correct".to_string(), Value::Bool(false));
+    } else if quiz_type(input) == "short-answer" && js::truthy(answer.get("revealedOptions")) {
+        let outcome = if grade_quiz(input, answer).get("correct") == Some(&Value::Bool(true)) {
+            "partial"
+        } else {
+            "wrong"
+        };
+        out.insert("outcome".to_string(), Value::String(outcome.to_string()));
+        out.insert("correct".to_string(), Value::Bool(false));
+    }
+    Value::Object(out)
+}
+
+/// Whether an answered quiz item is a free answer still waiting for `grade_answer`.
+pub fn awaiting_grade(input: &Value, result: &Value) -> bool {
+    is_free_quiz(input) && result.is_object() && result.get("outcome").is_none()
+}
+
+/// Merges a tutor grade (`outcome`, `correct`, `diagnosis`) into a quiz result object.
+pub fn apply_grade(result: &Value, outcome: &str, diagnosis: &str) -> Value {
+    let mut out = match result.as_object() {
+        Some(object) => object.clone(),
+        None => Map::new(),
+    };
+    out.insert("outcome".to_string(), Value::String(outcome.to_string()));
+    out.insert("correct".to_string(), Value::Bool(outcome == "correct"));
+    out.insert("diagnosis".to_string(), Value::String(diagnosis.to_string()));
+    Value::Object(out)
+}
+
+/// The progress record written after a quiz grade; absent values are omitted.
+pub fn log_quiz_progress(input: &Value, result: &Value, host: &dyn ToolHost) -> Result<(), String> {
+    let mut record = Map::new();
+    if let Some(path) = host.lesson_path() {
+        record.insert(
+            "lessonSlug".to_string(),
+            serde_json::json!(artifact::slug_of_lesson(&path)),
+        );
+    }
+    let node_refs = match input.get("nodeId") {
+        Some(node) => vec![node.clone()],
+        None => Vec::new(),
+    };
+    record.insert("nodeRefs".to_string(), Value::Array(node_refs));
+    record.insert("kind".to_string(), input["kind"].clone());
+    if let Some(kind_type) = input.get("type").filter(|v| v.is_string()) {
+        record.insert("type".to_string(), kind_type.clone());
+    }
+    record.insert("question".to_string(), input["question"].clone());
+    record.insert("correct".to_string(), result["correct"].clone());
+    if let Some(outcome) = result.get("outcome") {
+        record.insert("outcome".to_string(), outcome.clone());
+    }
+    if let Some(diagnosis) = result.get("diagnosis") {
+        record.insert("diagnosis".to_string(), diagnosis.clone());
+    }
+    if let Some(dont_know) = result.get("dontKnow") {
+        record.insert("dontKnow".to_string(), dont_know.clone());
+    }
+    if let Some(confidence) = result.get("confidence") {
+        record.insert("confidence".to_string(), confidence.clone());
+    }
+    host.log_progress(record)
+}
+
 /// Node's `asArray`: one value or a list of them, each as a set member.
 fn values(value: Option<&Value>) -> Vec<String> {
     match value {
@@ -353,5 +443,109 @@ mod tests {
         assert_eq!(host.plan()["nodeStatus"]["N1"], json!("done"));
         assert_eq!(host.plan()["nodeStatus"]["N2"], json!("current"));
         assert_eq!(host.plan()["topic"], json!("Demo topic"));
+    }
+
+    #[test]
+    fn settle_answer_keeps_mcq_grading() {
+        let input = json!({"correctAnswer": "B"});
+        let answer = json!({"selected": ["B"], "dontKnow": false, "confidence": 80, "note": "sicuro"});
+        assert_eq!(
+            serde_json::to_string(&settle_answer(&input, &answer)).unwrap(),
+            r#"{"selected":["B"],"dontKnow":false,"confidence":80,"note":"sicuro","correct":true}"#
+        );
+    }
+
+    #[test]
+    fn settle_answer_leaves_a_typed_free_answer_ungraded() {
+        let input = json!({"kind": "probe", "type": "explain", "question": "Q", "explanation": "E"});
+        let answer = json!({"selected": [], "dontKnow": false, "confidence": 70, "text": "mia risposta"});
+        let result = settle_answer(&input, &answer);
+        assert!(result.get("outcome").is_none());
+        assert!(result.get("correct").is_none());
+        assert_eq!(result["text"], json!("mia risposta"));
+        assert!(awaiting_grade(&input, &result));
+    }
+
+    #[test]
+    fn settle_answer_grades_dont_know_wrong() {
+        let input = json!({"kind": "probe", "type": "explain", "question": "Q", "explanation": "E"});
+        let answer = json!({"selected": [], "dontKnow": true, "confidence": 0});
+        let result = settle_answer(&input, &answer);
+        assert_eq!(result["outcome"], json!("wrong"));
+        assert_eq!(result["correct"], json!(false));
+        assert!(!awaiting_grade(&input, &result));
+    }
+
+    #[test]
+    fn settle_answer_counts_a_revealed_right_choice_as_partial() {
+        let input = json!({
+            "kind": "probe",
+            "type": "short-answer",
+            "question": "Q",
+            "options": [{"label": "A"}, {"label": "B"}],
+            "correctAnswer": "B",
+            "explanation": "E",
+        });
+        let right = settle_answer(&input, &json!({"selected": ["B"], "dontKnow": false, "revealedOptions": true}));
+        assert_eq!(right["outcome"], json!("partial"));
+        assert_eq!(right["correct"], json!(false));
+        assert!(!awaiting_grade(&input, &right));
+
+        let wrong = settle_answer(&input, &json!({"selected": ["A"], "dontKnow": false, "revealedOptions": true}));
+        assert_eq!(wrong["outcome"], json!("wrong"));
+        assert_eq!(wrong["correct"], json!(false));
+
+        let mcq = json!({"type": "mcq", "correctAnswer": "B"});
+        let mcq_ans = json!({"selected": ["B"], "dontKnow": false});
+        assert_eq!(settle_answer(&mcq, &mcq_ans), grade_quiz(&mcq, &mcq_ans));
+    }
+
+    #[test]
+    fn apply_grade_appends_outcome_correct_diagnosis() {
+        let result = json!({"selected": [], "dontKnow": false, "confidence": 80, "text": "T"});
+        assert_eq!(
+            serde_json::to_string(&apply_grade(&result, "partial", "D")).unwrap(),
+            r#"{"selected":[],"dontKnow":false,"confidence":80,"text":"T","outcome":"partial","correct":false,"diagnosis":"D"}"#
+        );
+    }
+
+    #[test]
+    fn log_quiz_progress_shapes_the_record() {
+        let h = host();
+        let mcq_in = json!({"kind": "probe", "question": "Q?"});
+        let mcq_res = json!({"correct": false, "dontKnow": false, "confidence": 80});
+        log_quiz_progress(&mcq_in, &mcq_res, &h).unwrap();
+        assert_eq!(
+            serde_json::to_string(&h.progress()[0]).unwrap(),
+            r#"{"nodeRefs":[],"kind":"probe","question":"Q?","correct":false,"dontKnow":false,"confidence":80}"#
+        );
+
+        let free_in = json!({"kind": "probe", "type": "explain", "question": "Q?"});
+        let free_res = apply_grade(
+            &json!({"selected": [], "dontKnow": false, "confidence": 70, "text": "T"}),
+            "partial",
+            "D",
+        );
+        log_quiz_progress(&free_in, &free_res, &h).unwrap();
+        assert_eq!(
+            serde_json::to_string(&h.progress()[1]).unwrap(),
+            r#"{"nodeRefs":[],"kind":"probe","type":"explain","question":"Q?","correct":false,"outcome":"partial","diagnosis":"D","dontKnow":false,"confidence":70}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn fake_host_holds_and_settles_an_ungraded_quiz() {
+        let h = host();
+        h.queue_answer(json!({"selected": [], "dontKnow": false, "text": "T"}));
+        let _rx = h
+            .request(json!({
+                "kind": "quiz",
+                "input": {"kind": "probe", "type": "explain", "question": "Q", "explanation": "E"}
+            }))
+            .unwrap();
+        assert!(h.ungraded_quiz().is_some());
+        let settled = h.settle_ungraded("correct", "ok").unwrap();
+        assert_eq!(settled["result"]["outcome"], json!("correct"));
+        assert!(h.ungraded_quiz().is_none());
     }
 }

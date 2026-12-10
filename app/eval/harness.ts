@@ -145,8 +145,13 @@ export async function runScenario(
 
     const quizAnswer = (input: QuizInput): { answer: QuizAnswer; label: string } => {
       const targets = targetsOf(input.question);
+      const correctSelected = Array.isArray(input.correctAnswer)
+        ? [...input.correctAnswer]
+        : input.correctAnswer !== undefined
+          ? [input.correctAnswer]
+          : [];
       const correct: QuizAnswer = {
-        selected: Array.isArray(input.correctAnswer) ? [...input.correctAnswer] : [input.correctAnswer],
+        selected: correctSelected,
         dontKnow: false,
         confidence: 90,
       };
@@ -186,7 +191,7 @@ export async function runScenario(
           if (item.input.kind === "probe") {
             probes.push({
               question: item.input.question,
-              options: item.input.options.map((o) => o.label),
+              options: (item.input.options ?? []).map((o) => o.label),
               answer: label,
             });
             const where = targetsOf(item.input.question).map((c) => c.id).join(",") || "nuxt";

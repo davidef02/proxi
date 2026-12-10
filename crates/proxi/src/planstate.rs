@@ -108,9 +108,9 @@ fn dag_labels(line: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Status per DAG id. Lesson node i (capture order) realises N(i+1) => done. A latest incorrect
-/// `check` (or dontKnow) overrides done with missed. `current` = node of the latest predict/check
-/// record when still todo, else the first todo.
+/// Status per DAG id. Lesson node i (capture order) realises N(i+1) => done. A latest incorrect or
+/// partial `check` (or dontKnow) overrides done with missed. `current` = node of the latest
+/// predict/check record when still todo, else the first todo.
 pub fn derive_plan_state(
     topic: &str,
     goal: &str,
@@ -130,7 +130,12 @@ pub fn derive_plan_state(
             .iter()
             .rev()
             .find(|r| kind(r) == Some("check") && refs_include(r, id));
-        if latest.is_some_and(|r| r.get("correct") == Some(&Value::Bool(false))) {
+        if latest.is_some_and(|r| {
+            matches!(
+                crate::knowledge::outcome_of(r),
+                Some(crate::knowledge::Outcome::Partial | crate::knowledge::Outcome::Wrong)
+            )
+        }) {
             node_status.insert(id.clone(), Value::String("missed".into()));
         }
     }
@@ -361,5 +366,38 @@ mod tests {
         assert_eq!(keys, vec!["topic", "goal", "dag", "approved", "nodeStatus"]);
         let ids: Vec<&String> = state["nodeStatus"].as_object().unwrap().keys().collect();
         assert_eq!(ids, vec!["N1", "N2", "N3"]);
+    }
+
+    #[test]
+    fn derive_a_partial_latest_check_is_missed() {
+        let mut partial = rec(&["N1"], "check", Some(false));
+        partial["outcome"] = json!("partial");
+        let state = derive_plan_state("t", "g", DAG, true, 2, &[partial]);
+        assert_eq!(state["nodeStatus"]["N1"], json!("missed"));
+    }
+
+    #[test]
+    fn derive_reads_outcome_before_correct() {
+        let mut corrected = rec(&["N1"], "check", Some(true));
+        corrected["outcome"] = json!("correct");
+        let state = derive_plan_state(
+            "t",
+            "g",
+            DAG,
+            true,
+            1,
+            &[rec(&["N1"], "check", Some(false)), corrected],
+        );
+        assert_eq!(state["nodeStatus"]["N1"], json!("done"));
+
+        let legacy = derive_plan_state(
+            "t",
+            "g",
+            DAG,
+            true,
+            1,
+            &[rec(&["N1"], "check", Some(false)), rec(&["N1"], "check", Some(true))],
+        );
+        assert_eq!(legacy["nodeStatus"]["N1"], json!("done"));
     }
 }

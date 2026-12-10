@@ -10,6 +10,7 @@ const LABELS: Record<string, string> = {
   WebSearch: "Cerca sul web",
   WebFetch: "Legge una pagina web",
   quiz: "Prepara una domanda",
+  grade_answer: "Corregge la risposta",
   ask: "Ti fa una domanda",
   propose_plan: "Propone il piano",
   write_node: "Scrive il nodo",
