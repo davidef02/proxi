@@ -24,6 +24,7 @@
   },
   "inScope": [
     "quiz",
+    "grade_answer",
     "ask",
     "propose_plan",
     "write_node",
@@ -374,7 +375,7 @@
             "tools": [
               {
                 "name": "quiz",
-                "description": "Ask the learner one graded multiple-choice question as a clickable card; blocks until answered and returns the graded result with his confidence and optional note. Use for probes, predictions and checks.",
+                "description": "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type short-answer, explain or find-error: he types or dictates the answer, which comes back as text for you to grade with grade_answer. Use for probes, predictions and checks.",
                 "inputSchema": {
                   "type": "object",
                   "properties": {
@@ -387,6 +388,16 @@
                       ],
                       "description": "probe = level mapping; predict = before teaching a node; check = after teaching it"
                     },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "mcq",
+                        "short-answer",
+                        "explain",
+                        "find-error"
+                      ],
+                      "description": "mcq (default) = options graded by the app. short-answer = a short typed answer, with optional hidden options he may reveal. explain = he explains in his own words. find-error = the question shows a worked solution with one error; he says where and why. Free types come back as text for you to grade with grade_answer."
+                    },
                     "nodeId": {
                       "description": "Plan node id such as \"N3\". Required for predict and check.",
                       "type": "string",
@@ -395,7 +406,7 @@
                     "question": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Exactly one question; markdown and LaTeX allowed."
+                      "description": "Exactly one question; markdown and LaTeX allowed. For find-error, include the worked solution."
                     },
                     "options": {
                       "minItems": 2,
@@ -417,7 +428,7 @@
                           "label"
                         ]
                       },
-                      "description": "2 to 6 bare claims. Never add an I-dont-know option: the app adds it."
+                      "description": "mcq: 2 to 6 bare claims (required). short-answer: optional hidden options, shown only if he asks. None for explain and find-error. Never add an I-dont-know option: the app adds it."
                     },
                     "multiSelect": {
                       "description": "Set when more than one option is correct.",
@@ -426,7 +437,7 @@
                     "explanation": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Shown after answering, whether right or wrong."
+                      "description": "Shown after answering, whether right or wrong. For the free types: the model answer, shown after your grade."
                     },
                     "correctAnswer": {
                       "anyOf": [
@@ -440,7 +451,7 @@
                           }
                         }
                       ],
-                      "description": "Option value(s) (the label when no value was given), not positions."
+                      "description": "Option value(s) (the label when no value was given), not positions. Required whenever options are given."
                     },
                     "misconceptions": {
                       "description": "Per wrong option: the misconception it probes.",
@@ -465,9 +476,37 @@
                   "required": [
                     "kind",
                     "question",
-                    "options",
-                    "explanation",
-                    "correctAnswer"
+                    "explanation"
+                  ]
+                },
+                "_meta": {
+                  "antigravity/alwaysLoad": true
+                }
+              },
+              {
+                "name": "grade_answer",
+                "description": "Grade the learner's free answer to the last short-answer, explain or find-error quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "correct",
+                        "partial",
+                        "wrong"
+                      ],
+                      "description": "correct = every essential point, in any words; partial = the core idea with a gap or an imprecision (or a right choice after revealing the options); wrong = the core idea missing, or a wrong model."
+                    },
+                    "diagnosis": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "One paragraph in Italian, addressed with tu: what holds, what is missing or wrong, and the model that produced it. Shown on his card."
+                    }
+                  },
+                  "required": [
+                    "outcome",
+                    "diagnosis"
                   ]
                 },
                 "_meta": {

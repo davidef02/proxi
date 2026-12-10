@@ -415,3 +415,160 @@ test("sidebar menu: Chiudi sessione closes the session and keeps it listed", asy
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 });
+
+for (const h of [800, 550] as const) {
+  test(`free-answer dock: text area, dictation, Non lo so, confidence, no document scroll at height ${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: h });
+    await freshSession(page);
+    await send(
+      page,
+      "FAKE:tool:quiz:" +
+        b64({
+          kind: "probe",
+          type: "explain",
+          question: "Perché il cielo è blu?",
+          explanation: "Diffusione di Rayleigh.",
+        }),
+    );
+    const dock = page.locator("[data-dock]");
+    await expect(dock.getByLabel("La tua risposta")).toBeVisible();
+    await expect(dock.getByRole("button", { name: "Dettatura vocale (Ctrl+D)" })).toBeVisible();
+    await expect(dock.getByRole("button", { name: "Non lo so" })).toBeVisible();
+    await expect(dock.getByRole("radiogroup", { name: "Quanto sei sicuro?" })).toBeVisible();
+    let m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+
+    await dock.getByLabel("La tua risposta").fill("parola ".repeat(300));
+    m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+
+    await dock.getByRole("button", { name: /Invia/ }).click();
+    await expect(page.getByText("In attesa di correzione")).toBeVisible();
+
+    await send(
+      page,
+      "FAKE:tool:grade_answer:" +
+        b64({
+          outcome: "partial",
+          diagnosis: "Manca la lunghezza d'onda.",
+        }),
+    );
+    await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
+    await expect(page.getByText("Manca la lunghezza d'onda.")).toBeVisible();
+    m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+  });
+}
+
+test("short answer: Mostra opzioni reveals the options and a right choice shows Parziale", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "short-answer",
+        question: "Quanto fa 2+2?",
+        options: [{ label: "3" }, { label: "4" }],
+        correctAnswer: "4",
+        explanation: "Fa 4.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  await expect(dock.locator("button[aria-pressed]")).toHaveCount(1);
+  await dock.getByRole("button", { name: "Mostra opzioni" }).click();
+  await expect(dock.locator("button[aria-pressed]")).toHaveCount(3);
+  await dock.locator("button[aria-pressed]").filter({ hasText: "4" }).click();
+  await dock.getByRole("button", { name: /Invia/ }).click();
+  await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
+});
+
+test("a quiz answered before free answers renders as before", async ({ page }) => {
+  const id = "e2e-legacy-quiz";
+  const state = {
+    id,
+    config: { kind: "teach", course: "demo" },
+    title: "Legacy quiz check",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:01Z",
+    status: "idle",
+    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, turns: 1 },
+    pendingRequestId: null,
+    plan: null,
+    exercises: [],
+    items: [
+      {
+        id: "q-legacy-1",
+        at: "2026-01-01T00:00:00Z",
+        kind: "quiz",
+        requestId: "req-legacy-1",
+        displayOrder: [0, 1],
+        input: {
+          kind: "probe",
+          question: "Quanto fa 1+1?",
+          options: [{ label: "2" }, { label: "3" }],
+          explanation: "Fa 2.",
+          correctAnswer: "2",
+        },
+        result: {
+          selected: ["2"],
+          dontKnow: false,
+          confidence: 80,
+          correct: true,
+        },
+      },
+    ],
+  };
+
+  await page.route(`**/api/sessions/${id}`, (route) => route.fulfill({ json: state }));
+  await page.addInitScript(
+    ({ sessionId, snapshot }) => {
+      const NativeEventSource = window.EventSource;
+      window.EventSource = class extends EventTarget {
+        readonly url: string;
+        readonly withCredentials: boolean;
+        readonly readyState = 1;
+        readonly CONNECTING = 0;
+        readonly OPEN = 1;
+        readonly CLOSED = 2;
+        onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
+        onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
+        onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
+        private inner: EventSource | null = null;
+        constructor(url: string | URL, init?: EventSourceInit) {
+          super();
+          const s = String(url);
+          this.url = s;
+          this.withCredentials = Boolean(init?.withCredentials);
+          if (!s.endsWith(`/api/sessions/${sessionId}/events`)) {
+            this.inner = new NativeEventSource(url, init);
+            this.inner.onopen = (ev) => this.onopen?.call(this as unknown as EventSource, ev);
+            this.inner.onmessage = (ev) => this.onmessage?.call(this as unknown as EventSource, ev);
+            this.inner.onerror = (ev) => this.onerror?.call(this as unknown as EventSource, ev);
+            return;
+          }
+          queueMicrotask(() => {
+            const ev = new MessageEvent("message", { data: JSON.stringify({ type: "snapshot", state: snapshot }) });
+            this.onmessage?.call(this as unknown as EventSource, ev);
+            this.dispatchEvent(ev);
+          });
+        }
+        close() {
+          this.inner?.close();
+        }
+      } as unknown as typeof EventSource;
+    },
+    { sessionId: id, snapshot: state },
+  );
+
+  await page.goto(`/#/s/${id}`);
+  await expect(page.getByText("Corretta", { exact: true })).toBeVisible();
+  await expect(page.getByText("2", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fa 2.")).toBeVisible();
+  await expect(page.getByText("Sicurezza 80%")).toBeVisible();
+  await expect(page.getByText("In attesa di correzione")).toHaveCount(0);
+});
