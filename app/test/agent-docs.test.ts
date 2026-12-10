@@ -200,4 +200,13 @@ describe("pedagogy question types", () => {
     const section = questionTypesSection();
     assert.ok(section.length <= 60, `section is ${section.length} lines (max 60)`);
   });
+
+  it("the teach skill and the app prompts point to the section without citing", () => {
+    for (const file of POINTER_FILES) {
+      const text = readDoc(file);
+      assert.ok(text.includes("Question types"), `${file} is missing "Question types"`);
+      assert.ok(text.includes("pedagogy"), `${file} is missing "pedagogy"`);
+      assert.ok(!/doi\.org|\b10\.\d{4,9}\//.test(text), `${file} must not cite a DOI`);
+    }
+  });
 });
