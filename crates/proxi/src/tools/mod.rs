@@ -41,6 +41,7 @@ pub mod curriculum;
 pub mod dispatch;
 pub mod exercise;
 pub mod finish;
+pub mod grade;
 pub mod lessontext;
 pub mod node;
 pub mod plan;
@@ -261,6 +262,7 @@ pub fn tools_for(config: &Map<String, Value>, data_root: &Path) -> Vec<&'static 
     let mut tools: Vec<&'static ToolDef> = match config.get("kind").and_then(Value::as_str) {
         Some("plan") => vec![
             &quiz::TOOL,
+            &grade::TOOL,
             &ask::TOOL,
             &curriculum::TOOL,
             &dispatch::RESEARCH,
@@ -268,6 +270,7 @@ pub fn tools_for(config: &Map<String, Value>, data_root: &Path) -> Vec<&'static 
         Some("practice") => {
             let mut list = vec![
                 &quiz::TOOL,
+                &grade::TOOL,
                 &ask::TOOL,
                 &practice::PROBLEM,
                 &practice::CONCLUDE,
@@ -281,6 +284,7 @@ pub fn tools_for(config: &Map<String, Value>, data_root: &Path) -> Vec<&'static 
         _ => {
             let mut list = vec![
                 &quiz::TOOL,
+                &grade::TOOL,
                 &ask::TOOL,
                 &plan::TOOL,
                 &node::TOOL,
@@ -345,6 +349,7 @@ mod tests {
             ),
             [
                 "quiz",
+                "grade_answer",
                 "ask",
                 "propose_plan",
                 "write_node",
@@ -363,7 +368,7 @@ mod tests {
 
         // The Anki tool sits right after `demo`, before the exercise pair.
         let with_anki = names(json!({"kind": "teach", "course": "demo", "ankiOptIn": true}), &with_package);
-        assert_eq!(with_anki.len(), 15, "{with_anki:?}");
+        assert_eq!(with_anki.len(), 16, "{with_anki:?}");
         let demo = with_anki
             .iter()
             .position(|name| *name == "demo")
@@ -374,6 +379,7 @@ mod tests {
             names(json!({"kind": "plan", "course": "demo"}), &with_package),
             [
                 "quiz",
+                "grade_answer",
                 "ask",
                 "propose_curriculum",
                 "research",
@@ -387,6 +393,7 @@ mod tests {
             names(json!({"kind": "practice", "course": "demo"}), &with_package),
             [
                 "quiz",
+                "grade_answer",
                 "ask",
                 "problem",
                 "conclude",
@@ -410,6 +417,7 @@ mod tests {
             names(json!({"kind": "practice", "course": "demo"}), &without),
             [
                 "quiz",
+                "grade_answer",
                 "ask",
                 "problem",
                 "conclude",

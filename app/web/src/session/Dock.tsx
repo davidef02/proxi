@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Play } from "lucide-react";
 import { api } from "../api.ts";
-import type { AskAnswer, ChatItem, Decision, InteractiveItem, QuizAnswer, SessionStatus } from "../../../shared/protocol.ts";
+import type { AskAnswer, ChatItem, Decision, InteractiveItem, QuizAnswer, QuizType, SessionStatus } from "../../../shared/protocol.ts";
 import { Composer, TurnError } from "./Composer.tsx";
 import { ConfidencePicker } from "./ConfidenceRail.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { askOptions, type AskItem } from "./cards/AskCard.tsx";
 import { KIND_LABEL, LETTERS, quizOptions, type QuizItem } from "./cards/QuizCard.tsx";
+import { isFreeQuiz } from "./cards/quiz-outcome.ts";
 import { ErrorLine, btn, btnPrimary, field, isTyping, useSubmit } from "./ui.tsx";
 import { useDictation } from "./useDictation.ts";
 import { DictationButton } from "./DictationButton.tsx";
@@ -86,6 +87,12 @@ const Row = ({ n, on, onClick, children }: { n: string; on: boolean; onClick: ()
   </button>
 );
 
+const FREE_PLACEHOLDER: Partial<Record<QuizType, string>> = {
+  "short-answer": "Scrivi la risposta in breve",
+  explain: "Spiegalo con parole tue",
+  "find-error": "Dov'è l'errore e perché?",
+};
+
 function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
   const { input } = item;
   const isCheck = input.kind === "check";
@@ -97,16 +104,25 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
   const [dontKnow, setDontKnow] = useState(false);
   const [conf, setConf] = useState(50);
   const [note, setNote] = useState("");
+  const [text, setText] = useState("");
+  const [showOptions, setShowOptions] = useState(false);
+  const free = isFreeQuiz(input);
+  const hasHidden = input.type === "short-answer" && options.length > 0;
+  const typing = free && !showOptions;
   const { busy, error, run } = useSubmit();
-  const canSubmit = !busy && (dontKnow || selected.length > 0);
+  const canSubmit = !busy && (dontKnow || (typing ? text.trim() !== "" : selected.length > 0));
 
   const revealedRef = useRef(revealed);
   revealedRef.current = revealed;
+  const typingRef = useRef(typing);
+  typingRef.current = typing;
 
   const dictation = useDictation({
     onTranscribed: (speech) => {
       if (!revealedRef.current) {
         setReadingThinking((prev) => (prev.trim() ? prev.trim() + " " + speech : speech));
+      } else if (typingRef.current) {
+        setText((prev) => (prev.trim() ? prev.trim() + " " + speech : speech));
       } else {
         setNote((prev) => (prev.trim() ? prev.trim() + " " + speech : speech));
       }
@@ -124,10 +140,12 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
   const submit = () => {
     if (!canSubmit) return;
     const answer: QuizAnswer = {
-      selected: dontKnow ? [] : selected,
+      selected: dontKnow || typing ? [] : selected,
       dontKnow,
       confidence: conf,
-      ...(note.trim() ? { note: note.trim() } : {}),
+      ...(!typing && note.trim() ? { note: note.trim() } : {}),
+      ...(typing && !dontKnow && text.trim() ? { text: text.trim() } : {}),
+      ...(showOptions ? { revealedOptions: true } : {}),
       ...(readingThinking.trim() ? { thinkingWhileReading: readingThinking.trim() } : {}),
     };
     void run(() => api.answer(sessionId, { requestId: item.requestId, kind: "quiz", answer }));
@@ -167,7 +185,7 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
     }
     const n = Number(e.key);
     if (e.key === "0") noIdea();
-    else if (n >= 1 && n <= options.length) toggle(options[n - 1].value);
+    else if (!typing && n >= 1 && n <= options.length) toggle(options[n - 1].value);
     else return;
     e.preventDefault();
   });
@@ -228,7 +246,11 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
       footer={
         <>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] text-muted-foreground">{multi ? "Più risposte possibili · " : ""}1–{options.length} sceglie · 0 non lo so · Invio invia</span>
+            <span className="text-[11px] text-muted-foreground">
+              {typing
+                ? "0 non lo so · Invio invia · Maiusc+Invio a capo"
+                : `${multi ? "Più risposte possibili · " : ""}1–${options.length} sceglie · 0 non lo so · Invio invia`}
+            </span>
             <button type="button" className={btnPrimary} disabled={!canSubmit} onClick={submit}>
               Invia ↵
             </button>
@@ -239,38 +261,79 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
     >
       <p className="mb-2 text-[11px] text-muted-foreground">{KIND_LABEL[input.kind]}</p>
       <Markdown text={input.question} className="sm font-medium" />
-      <fieldset disabled={busy} className="mt-3 space-y-1.5">
-        <legend className="sr-only">{multi ? "Scegli tutte le risposte giuste" : "Scegli una risposta"}</legend>
-        {options.map((o, i) => (
-          <Row key={o.value} n={String(i + 1)} on={selected.includes(o.value)} onClick={() => toggle(o.value)}>
-            <Markdown text={o.label} className="sm" />
-            <span className="sr-only">Opzione {LETTERS[i]}</span>
-          </Row>
-        ))}
-        <Row n="0" on={dontKnow} onClick={noIdea}>
-          <span className="font-prose text-[15px] text-muted-foreground">Non lo so</span>
-        </Row>
-      </fieldset>
-      <div className="mt-4">
-        <div className="mb-1.5 flex items-center justify-between">
-          <label htmlFor={`quiz-note-${item.requestId}`} className="block text-xs font-medium text-foreground">
-            Il tuo ragionamento
-          </label>
-          <DictationButton dictation={dictation} compact />
-        </div>
-        <textarea
-          id={`quiz-note-${item.requestId}`}
-          className={`${field} min-h-[4.5rem] resize-y`}
-          rows={3}
-          value={note}
-          placeholder="Perché questa risposta? Anche mezza idea va bene"
-          aria-label="Il tuo ragionamento"
-          onChange={(e) => setNote(e.target.value)}
-        />
-      </div>
-      <div className="mt-4">
-        <ConfidencePicker value={conf} onChange={setConf} />
-      </div>
+      {typing ? (
+        <>
+          <div className="mt-3">
+            <div className="mb-1.5 flex items-center justify-between">
+              <label htmlFor={`quiz-text-${item.requestId}`} className="block text-xs font-medium text-foreground">
+                La tua risposta
+              </label>
+              <DictationButton dictation={dictation} compact />
+            </div>
+            <textarea
+              id={`quiz-text-${item.requestId}`}
+              className={`${field} min-h-[4.5rem] resize-y`}
+              rows={4}
+              value={text}
+              disabled={busy}
+              aria-label="La tua risposta"
+              placeholder={input.type ? FREE_PLACEHOLDER[input.type] : undefined}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </div>
+          <fieldset disabled={busy} className="mt-3 space-y-1.5">
+            <legend className="sr-only">Non lo so</legend>
+            <Row n="0" on={dontKnow} onClick={noIdea}>
+              <span className="font-prose text-[15px] text-muted-foreground">Non lo so</span>
+            </Row>
+          </fieldset>
+          {hasHidden && (
+            <div className="mt-2">
+              <button type="button" className={btn} disabled={busy} onClick={() => setShowOptions(true)}>
+                Mostra opzioni
+              </button>
+            </div>
+          )}
+          <div className="mt-4">
+            <ConfidencePicker value={conf} onChange={setConf} />
+          </div>
+        </>
+      ) : (
+        <>
+          <fieldset disabled={busy} className="mt-3 space-y-1.5">
+            <legend className="sr-only">{multi ? "Scegli tutte le risposte giuste" : "Scegli una risposta"}</legend>
+            {options.map((o, i) => (
+              <Row key={o.value} n={String(i + 1)} on={selected.includes(o.value)} onClick={() => toggle(o.value)}>
+                <Markdown text={o.label} className="sm" />
+                <span className="sr-only">Opzione {LETTERS[i]}</span>
+              </Row>
+            ))}
+            <Row n="0" on={dontKnow} onClick={noIdea}>
+              <span className="font-prose text-[15px] text-muted-foreground">Non lo so</span>
+            </Row>
+          </fieldset>
+          <div className="mt-4">
+            <div className="mb-1.5 flex items-center justify-between">
+              <label htmlFor={`quiz-note-${item.requestId}`} className="block text-xs font-medium text-foreground">
+                Il tuo ragionamento
+              </label>
+              <DictationButton dictation={dictation} compact />
+            </div>
+            <textarea
+              id={`quiz-note-${item.requestId}`}
+              className={`${field} min-h-[4.5rem] resize-y`}
+              rows={3}
+              value={note}
+              placeholder="Perché questa risposta? Anche mezza idea va bene"
+              aria-label="Il tuo ragionamento"
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
+          <div className="mt-4">
+            <ConfidencePicker value={conf} onChange={setConf} />
+          </div>
+        </>
+      )}
     </Shell>
   );
 }

@@ -11,7 +11,7 @@ use crate::tools::{Cancelled, ToolDef, ToolFuture, ToolHost, ToolOutcome};
 /// Node's `quizTool`.
 pub const TOOL: ToolDef = ToolDef {
     name: "quiz",
-    description: "Ask the learner one graded multiple-choice question as a clickable card; blocks until answered and returns the graded result with his confidence and optional note. Use for probes, predictions and checks.",
+    description: "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type short-answer, explain or find-error: he types or dictates the answer, which comes back as text for you to grade with grade_answer. Use for probes, predictions and checks.",
     schema,
     validate,
     run,
@@ -25,6 +25,8 @@ fn schema() -> Value {
 const TOO_SMALL_ONE: &str = "Too small: expected string to have >=1 characters";
 const MISSING_STRING: &str = "Invalid input: expected string, received undefined";
 const BAD_KIND: &str = "Invalid option: expected one of \"probe\"|\"predict\"|\"check\"";
+const BAD_TYPE: &str =
+    "Invalid option: expected one of \"mcq\"|\"short-answer\"|\"explain\"|\"find-error\"";
 
 /// Node's `quizSchema`, hand-rolled: the cleaned data or one `"<path>: <message>"` per issue.
 fn validate(input: &Value) -> Result<Value, Vec<String>> {
@@ -40,6 +42,23 @@ fn validate(input: &Value) -> Result<Value, Vec<String>> {
         }
         _ => issues.push(issue("kind", BAD_KIND)),
     }
+
+    match object.get("type") {
+        None => {}
+        Some(Value::String(quiz_type))
+            if matches!(
+                quiz_type.as_str(),
+                "mcq" | "short-answer" | "explain" | "find-error"
+            ) =>
+        {
+            data.insert("type".to_string(), Value::String(quiz_type.clone()));
+        }
+        Some(_) => issues.push(issue("type", BAD_TYPE)),
+    }
+    let mcq = !matches!(
+        object.get("type").and_then(Value::as_str),
+        Some("short-answer" | "explain" | "find-error")
+    );
 
     if let Some(node_id) = object.get("nodeId") {
         match node_id {
@@ -87,7 +106,7 @@ fn validate(input: &Value) -> Result<Value, Vec<String>> {
                 data.insert("options".to_string(), Value::Array(clean));
             }
         }
-    } else {
+    } else if mcq {
         issues.push(issue("options", &invalid_type("array", None)));
     }
 
@@ -112,6 +131,7 @@ fn validate(input: &Value) -> Result<Value, Vec<String>> {
     }
 
     match object.get("correctAnswer") {
+        None if !mcq => {}
         Some(Value::String(_)) => {
             data.insert("correctAnswer".to_string(), object["correctAnswer"].clone());
         }
@@ -255,6 +275,21 @@ fn validate_quiz(input: &Value, dag: Option<&str>) -> Vec<String> {
             ));
         }
     }
+    let quiz_type = util::quiz_type(input);
+    if matches!(quiz_type, "explain" | "find-error")
+        && ["options", "correctAnswer", "multiSelect", "misconceptions"]
+            .iter()
+            .any(|key| input.get(*key).is_some())
+    {
+        errs.push(format!(
+            "type \"{quiz_type}\" takes no options, correctAnswer, multiSelect or misconceptions"
+        ));
+    }
+    if quiz_type == "short-answer" && input.get("options").is_some() != input.get("correctAnswer").is_some() {
+        errs.push(
+            "type \"short-answer\" needs both options and correctAnswer, or neither".to_string(),
+        );
+    }
     errs
 }
 
@@ -280,6 +315,9 @@ fn run(input: Value, host: &dyn ToolHost) -> ToolFuture<'_> {
 }
 
 async fn quiz(input: Value, host: &dyn ToolHost) -> ToolOutcome {
+    if host.ungraded_quiz().is_some() {
+        return util::fail(util::UNGRADED);
+    }
     let plan = host.plan();
     let dag = if plan.is_null() {
         None
@@ -305,68 +343,118 @@ async fn quiz(input: Value, host: &dyn ToolHost) -> ToolOutcome {
         Err(Cancelled) => return util::fail(util::CANCELLED),
     };
 
-    let result = util::grade_quiz(&input, &answer);
-    if let Err(message) = log_progress(&input, &result, host) {
+    let result = util::settle_answer(&input, &answer);
+    if util::awaiting_grade(&input, &result) {
+        let mut out = Map::new();
+        out.insert(
+            "type".to_string(),
+            Value::String(util::quiz_type(&input).to_string()),
+        );
+        out.insert(
+            "text".to_string(),
+            result
+                .get("text")
+                .cloned()
+                .unwrap_or_else(|| Value::String(String::new())),
+        );
+        if let Some(confidence) = result.get("confidence") {
+            out.insert("confidence".to_string(), confidence.clone());
+        }
+        if js::truthy(result.get("note")) {
+            out.insert("note".to_string(), result["note"].clone());
+        }
+        if js::truthy(answer.get("thinkingWhileReading")) {
+            out.insert(
+                "thinkingWhileReading".to_string(),
+                answer["thinkingWhileReading"].clone(),
+            );
+        }
+        out.insert("awaitingGrade".to_string(), Value::Bool(true));
+        out.insert(
+            "next".to_string(),
+            Value::String(
+                "Grade it now: call grade_answer with outcome (correct | partial | wrong) and a one-paragraph Italian diagnosis."
+                    .to_string(),
+            ),
+        );
+        return util::json(&Value::Object(out));
+    }
+
+    if let Err(message) = util::log_quiz_progress(&input, &result, host) {
         return util::fail(message);
     }
     util::recompute_plan(host);
 
     let mut out = Map::new();
-    out.insert("correct".to_string(), result["correct"].clone());
-    if let Some(dont_know) = result.get("dontKnow") {
-        out.insert("dontKnow".to_string(), dont_know.clone());
-    }
-    out.insert(
-        "selected".to_string(),
-        Value::Array(labels(&options, result.get("selected"))),
-    );
-    if let Some(confidence) = result.get("confidence") {
-        out.insert("confidence".to_string(), confidence.clone());
-    }
-    if js::truthy(result.get("note")) {
-        out.insert("note".to_string(), result["note"].clone());
-    }
-    if js::truthy(answer.get("thinkingWhileReading")) {
+    if util::is_free_quiz(&input) {
         out.insert(
-            "thinkingWhileReading".to_string(),
-            answer["thinkingWhileReading"].clone(),
+            "type".to_string(),
+            Value::String(util::quiz_type(&input).to_string()),
         );
-    }
-    if result.get("correct") != Some(&Value::Bool(true)) {
-        let correct = as_strings(input.get("correctAnswer"))
-            .iter()
-            .map(|value| util::label_of(&options, &Value::String(value.clone())))
-            .collect();
-        out.insert("correctAnswer".to_string(), Value::Array(correct));
+        out.insert("outcome".to_string(), result["outcome"].clone());
+        out.insert("correct".to_string(), result["correct"].clone());
+        if let Some(dont_know) = result.get("dontKnow") {
+            out.insert("dontKnow".to_string(), dont_know.clone());
+        }
+        if js::truthy(result.get("revealedOptions")) {
+            out.insert(
+                "revealedOptions".to_string(),
+                result["revealedOptions"].clone(),
+            );
+            out.insert(
+                "selected".to_string(),
+                Value::Array(labels(&options, result.get("selected"))),
+            );
+        }
+        if let Some(confidence) = result.get("confidence") {
+            out.insert("confidence".to_string(), confidence.clone());
+        }
+        if js::truthy(result.get("note")) {
+            out.insert("note".to_string(), result["note"].clone());
+        }
+        if js::truthy(answer.get("thinkingWhileReading")) {
+            out.insert(
+                "thinkingWhileReading".to_string(),
+                answer["thinkingWhileReading"].clone(),
+            );
+        }
+        if result.get("outcome").and_then(Value::as_str) != Some("correct") && !options.is_empty() {
+            let correct = as_strings(input.get("correctAnswer"))
+                .iter()
+                .map(|value| util::label_of(&options, &Value::String(value.clone())))
+                .collect();
+            out.insert("correctAnswer".to_string(), Value::Array(correct));
+        }
+    } else {
+        out.insert("correct".to_string(), result["correct"].clone());
+        if let Some(dont_know) = result.get("dontKnow") {
+            out.insert("dontKnow".to_string(), dont_know.clone());
+        }
+        out.insert(
+            "selected".to_string(),
+            Value::Array(labels(&options, result.get("selected"))),
+        );
+        if let Some(confidence) = result.get("confidence") {
+            out.insert("confidence".to_string(), confidence.clone());
+        }
+        if js::truthy(result.get("note")) {
+            out.insert("note".to_string(), result["note"].clone());
+        }
+        if js::truthy(answer.get("thinkingWhileReading")) {
+            out.insert(
+                "thinkingWhileReading".to_string(),
+                answer["thinkingWhileReading"].clone(),
+            );
+        }
+        if result.get("correct") != Some(&Value::Bool(true)) {
+            let correct = as_strings(input.get("correctAnswer"))
+                .iter()
+                .map(|value| util::label_of(&options, &Value::String(value.clone())))
+                .collect();
+            out.insert("correctAnswer".to_string(), Value::Array(correct));
+        }
     }
     util::json(&Value::Object(out))
-}
-
-/// The progress record Node writes after a grade; absent values are left out, as JSON.stringify does.
-/// An append failure rejects the call, like Node's `appendFileSync`.
-fn log_progress(input: &Value, result: &Value, host: &dyn ToolHost) -> Result<(), String> {
-    let mut record = Map::new();
-    if let Some(path) = host.lesson_path() {
-        record.insert(
-            "lessonSlug".to_string(),
-            json!(artifact::slug_of_lesson(&path)),
-        );
-    }
-    let node_refs = match input.get("nodeId") {
-        Some(node) => vec![node.clone()],
-        None => Vec::new(),
-    };
-    record.insert("nodeRefs".to_string(), Value::Array(node_refs));
-    record.insert("kind".to_string(), input["kind"].clone());
-    record.insert("question".to_string(), input["question"].clone());
-    record.insert("correct".to_string(), result["correct"].clone());
-    if let Some(dont_know) = result.get("dontKnow") {
-        record.insert("dontKnow".to_string(), dont_know.clone());
-    }
-    if let Some(confidence) = result.get("confidence") {
-        record.insert("confidence".to_string(), confidence.clone());
-    }
-    host.log_progress(record)
 }
 
 fn option_list(input: &Value) -> Vec<Value> {
@@ -643,6 +731,18 @@ mod tests {
             serde_json::to_string(&data).unwrap(),
             r#"{"kind":"probe","question":"Q?","options":[{"label":"A","value":"a"},{"label":"B"}],"explanation":"e","correctAnswer":"B"}"#
         );
+
+        let explain = (TOOL.validate)(&json!({
+            "question": "Q?",
+            "type": "explain",
+            "kind": "probe",
+            "explanation": "e",
+        }))
+        .expect("valid");
+        assert_eq!(
+            serde_json::to_string(&explain).unwrap(),
+            r#"{"kind":"probe","type":"explain","question":"Q?","explanation":"e"}"#
+        );
     }
 
     #[test]
@@ -654,7 +754,191 @@ mod tests {
         );
         assert_eq!(
             file["required"],
-            json!(["kind", "question", "options", "explanation", "correctAnswer"])
+            json!(["kind", "question", "explanation"])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_explain_answer_returns_the_text_and_waits_for_a_grade() {
+        let host = FakeHost::new(config());
+        host.queue_answer(json!({
+            "selected": [],
+            "dontKnow": false,
+            "confidence": 70,
+            "text": "Perché sì",
+        }));
+        let out = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "explain",
+                    "question": "Q?",
+                    "explanation": "because",
+                }),
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(
+            out.text,
+            r#"{"type":"explain","text":"Perché sì","confidence":70,"awaitingGrade":true,"next":"Grade it now: call grade_answer with outcome (correct | partial | wrong) and a one-paragraph Italian diagnosis."}"#
+        );
+        assert!(host.progress().is_empty());
+        assert!(host.ungraded_quiz().is_some());
+        assert_eq!(host.requests()[0]["displayOrder"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_second_quiz_is_refused_while_a_free_answer_is_ungraded() {
+        let host = FakeHost::new(config());
+        host.queue_answer(json!({
+            "selected": [],
+            "dontKnow": false,
+            "confidence": 70,
+            "text": "Perché sì",
+        }));
+        let first = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "explain",
+                    "question": "Q?",
+                    "explanation": "because",
+                }),
+            )
+            .await;
+        assert!(!first.is_error, "{}", first.text);
+        let reqs_before = host.requests().len();
+
+        let second = host.call(&TOOL, quiz_in()).await;
+        assert_eq!(second, ToolOutcome::error(util::UNGRADED));
+        assert!(second.text.contains("grade_answer"), "{}", second.text);
+        assert_eq!(host.requests().len(), reqs_before);
+
+        assert!(host.settle_ungraded("correct", "ok").is_some());
+        host.queue_answer(json!({"selected": ["B"], "dontKnow": false}));
+        let third = host.call(&TOOL, quiz_in()).await;
+        assert!(!third.is_error, "{}", third.text);
+    }
+
+    #[tokio::test]
+    async fn dont_know_on_a_free_type_is_recorded_wrong() {
+        let host = FakeHost::new(config());
+        host.queue_answer(json!({"selected": [], "dontKnow": true, "confidence": 20}));
+        let out = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "explain",
+                    "question": "Q?",
+                    "explanation": "because",
+                }),
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        let value: Value = serde_json::from_str(&out.text).expect("JSON");
+        assert_eq!(value["outcome"], json!("wrong"));
+        assert_eq!(value["correct"], json!(false));
+        assert_eq!(value["dontKnow"], json!(true));
+        assert!(host.ungraded_quiz().is_none());
+        let progress = host.progress();
+        assert_eq!(progress.len(), 1);
+        assert_eq!(progress[0]["outcome"], json!("wrong"));
+        assert_eq!(progress[0]["correct"], json!(false));
+        assert_eq!(progress[0]["type"], json!("explain"));
+    }
+
+    #[tokio::test]
+    async fn a_revealed_right_short_answer_is_partial_without_grade() {
+        let host = FakeHost::new(config());
+        host.queue_answer(json!({
+            "selected": ["B"],
+            "dontKnow": false,
+            "revealedOptions": true,
+        }));
+        let out = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "short-answer",
+                    "question": "Q?",
+                    "options": [{"label": "A"}, {"label": "B"}, {"label": "C"}],
+                    "explanation": "because",
+                    "correctAnswer": "B",
+                }),
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        let value: Value = serde_json::from_str(&out.text).expect("JSON");
+        assert_eq!(value["outcome"], json!("partial"));
+        assert_eq!(value["correct"], json!(false));
+        assert_eq!(value["revealedOptions"], json!(true));
+        assert_eq!(value["selected"], json!(["B"]));
+        assert_eq!(value["correctAnswer"], json!(["B"]));
+        assert!(host.ungraded_quiz().is_none());
+        let progress = host.progress();
+        assert_eq!(progress.len(), 1);
+        assert_eq!(progress[0]["outcome"], json!("partial"));
+        assert_eq!(progress[0]["type"], json!("short-answer"));
+    }
+
+    #[tokio::test]
+    async fn free_types_validate_their_fields() {
+        let host = FakeHost::new(config());
+        let explain_with_opts = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "explain",
+                    "question": "Q?",
+                    "options": [{"label": "A"}, {"label": "B"}],
+                    "explanation": "because",
+                    "correctAnswer": "B",
+                }),
+            )
+            .await;
+        assert!(explain_with_opts.is_error, "{}", explain_with_opts.text);
+
+        let short_without_correct = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "short-answer",
+                    "question": "Q?",
+                    "options": [{"label": "A"}, {"label": "B"}],
+                    "explanation": "because",
+                }),
+            )
+            .await;
+        assert!(short_without_correct.is_error, "{}", short_without_correct.text);
+        assert!(host.requests().is_empty());
+
+        assert!(
+            (TOOL.validate)(&json!({
+                "kind": "probe",
+                "type": "explain",
+                "question": "Q?",
+                "explanation": "because",
+            }))
+            .is_ok()
+        );
+        assert_eq!(
+            (TOOL.validate)(&with(quiz_in(), json!({"type": "essay"}))),
+            Err(vec![format!("type: {BAD_TYPE}")])
+        );
+        assert_eq!(
+            (TOOL.validate)(&json!({
+                "kind": "probe",
+                "question": "Q?",
+                "explanation": "because",
+                "correctAnswer": "B",
+            })),
+            Err(vec!["options: Invalid input: expected array, received undefined".to_string()])
         );
     }
 }
