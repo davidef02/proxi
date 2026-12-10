@@ -313,3 +313,76 @@ test("AC4 lezione singola shows whole-deck Ripasso and posts no course", async (
   await expect(page.getByText("corpo della lezione")).toBeVisible();
   await expect(page.getByTestId("next-action")).toHaveCount(0);
 });
+
+test("AC2/AC4 (#98): lesson end offers the guide beside Ripasso and Indietro returns to the lesson", async ({ page }) => {
+  await courses(page, (demo) => {
+    demo.lessons[0] = { ...demo.lessons[0], lessonPath: "courses/demo/lessons/01-il-primo-passo.html", inProgress: true };
+  });
+  await ankiCourse(page, 3);
+  await mockLesson(page, { title: "Il primo passo", lessonNumber: 1, topic: "Demo", slug: "il-primo-passo" });
+
+  await page.goto("/#/l/courses%2Fdemo%2Flessons%2F01-il-primo-passo.html");
+  await expect(page.getByText("corpo della lezione")).toBeVisible();
+  await expect(page.getByTestId("alt-action")).toHaveText("oppure Ripasso · 3 card");
+
+  const link = page.getByTestId("anki-guide-link");
+  await expect(link).toBeVisible();
+  await link.click();
+
+  await expect(page).toHaveURL(/#\/guida-anki$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Come configurare Anki" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: /ritenzione desiderata/i })).toBeVisible();
+
+  await page.getByRole("button", { name: "Indietro", exact: true }).click();
+  await expect(page).toHaveURL(/#\/l\/courses%2Fdemo%2Flessons%2F01-il-primo-passo\.html$/);
+  await expect(page.getByText("corpo della lezione")).toBeVisible();
+});
+
+test("AC2 (#98): lesson end without Ripasso shows no guide link", async ({ page }) => {
+  await courses(page, (demo) => {
+    demo.lessons[0] = { ...demo.lessons[0], lessonPath: "courses/demo/lessons/01-il-primo-passo.html", inProgress: true };
+  });
+  await ankiCourse(page, 0);
+  await mockLesson(page, { title: "Il primo passo", lessonNumber: 1, topic: "Demo", slug: "il-primo-passo" });
+
+  await page.goto("/#/l/courses%2Fdemo%2Flessons%2F01-il-primo-passo.html");
+  await expect(page.getByTestId("next-action")).toHaveText(/^Continua · Il primo passo/);
+  await expect(page.getByTestId("action-subtext")).toContainText("Niente da ripassare ora");
+  await expect(page.getByTestId("anki-guide-link")).toHaveCount(0);
+});
+
+test("AC2 (#98): lezione singola whole-deck Ripasso has the guide link", async ({ page }) => {
+  await ankiGlobal(page, 3, 1);
+  await mockLesson(page, { title: "Entropia di Shannon", lessonNumber: 2, topic: "lezioni-singole", slug: "entropia" });
+
+  await page.goto("/#/l/courses%2Flezioni-singole%2Flessons%2F0002-entropia.html");
+  await expect(page.getByTestId("next-action")).toHaveText(/^Ripasso · 4 card/);
+
+  const link = page.getByTestId("anki-guide-link");
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute("href", "#/guida-anki");
+  await link.click();
+
+  await expect(page.getByRole("heading", { level: 1, name: "Come configurare Anki" })).toBeVisible();
+});
+
+test("AC1/AC4 (#98): course page link opens the guide; Indietro and browser Back return to the course", async ({ page }) => {
+  await courses(page, (demo) => {
+    demo.lessons[0] = { ...demo.lessons[0], lessonPath: "courses/demo/lessons/01-il-primo-passo.html", inProgress: true };
+  });
+  await ankiCourse(page, 12);
+
+  await page.goto("/#/c/demo");
+  await page.getByTestId("anki-guide-link").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Come configurare Anki" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Indietro", exact: true }).click();
+  await expect(page).toHaveURL(/#\/c\/demo$/);
+  await expect(page.getByTestId("next-action")).toHaveText(/^Ripasso · 12 card/);
+
+  await page.getByTestId("anki-guide-link").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Come configurare Anki" })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/c\/demo$/);
+});

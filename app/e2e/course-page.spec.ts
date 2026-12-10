@@ -639,3 +639,40 @@ test("AC3: a shaky concept of another course is not listed", async ({ page }) =>
   await expect(links).toHaveText("Concetto del corso");
 });
 
+test("AC1 (#98): a quiet Come configurare Anki link sits beside Ripasso and opens the guide", async ({ page }) => {
+  await inProgress(page);
+  await mockAnki(page, 12);
+  await page.goto("/#/c/demo");
+
+  await expect(page.getByTestId("next-action")).toHaveText(/^Ripasso · 12 card/);
+  const link = page.getByTestId("anki-guide-link");
+  await expect(link).toBeVisible();
+  await expect(link).toHaveText("Come configurare Anki");
+  await expect(link).toHaveAttribute("href", "#/guida-anki");
+  await expect(link).not.toHaveClass(/\bbg-/);
+  await expect(link).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(page.locator("main .bg-primary")).toHaveCount(1);
+
+  await mockAnki(page, 3);
+  await page.reload();
+  await expect(page.getByTestId("alt-action")).toHaveText("oppure Ripasso · 3 card");
+  await expect(link).toBeVisible();
+
+  await link.click();
+  await expect(page).toHaveURL(/#\/guida-anki$/);
+});
+
+test("AC1 (#98): no guide link when Ripasso is not shown", async ({ page }) => {
+  await inProgress(page);
+  await mockAnkiOffline(page);
+  await page.goto("/#/c/demo");
+
+  await expect(page.getByTestId("action-subtext")).toContainText("Apri Anki per ripassare");
+  await expect(page.getByTestId("anki-guide-link")).toHaveCount(0);
+
+  await mockAnki(page, 0);
+  await page.reload();
+  await expect(page.getByTestId("action-subtext")).toContainText("Niente da ripassare ora");
+  await expect(page.getByTestId("anki-guide-link")).toHaveCount(0);
+});
+

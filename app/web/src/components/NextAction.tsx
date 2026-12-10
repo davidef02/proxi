@@ -3,6 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api.ts";
 import { actionView, lessonSubtext, markLessonDone, nextAction } from "../next-action.ts";
+import { ANKI_GUIDE_HREF, ANKI_GUIDE_TITLE } from "../router.ts";
 import { BrailleSpinner } from "../shell/BrailleSpinner.tsx";
 import { useSessionStarter } from "../shell/start.ts";
 import type { AnkiStatusResponse, CourseOverview } from "../../../shared/protocol.ts";
@@ -43,6 +44,8 @@ export function NextAction({
   const shown = useMemo(() => markLessonDone(course, finishedLessonPath), [course, finishedLessonPath]);
   const next = nextAction(shown);
   const view = actionView(next, anki);
+  // Ripasso is on screen, as primary or as the quiet alternative.
+  const showsReview = view.rec === "review" || view.alt !== undefined;
   const onLesson = () => {
     setReviewMsg(undefined);
     void go(next.config, next.kind !== "plan");
@@ -79,6 +82,15 @@ export function NextAction({
           >
             {view.alt}
           </button>
+        )}
+        {showsReview && (
+          <a
+            href={ANKI_GUIDE_HREF}
+            data-testid="anki-guide-link"
+            className="text-xs text-muted-foreground break-words hover:text-foreground hover:underline"
+          >
+            {ANKI_GUIDE_TITLE}
+          </a>
         )}
       </div>
       <p data-testid="action-subtext" className="mt-2 text-xs text-muted-foreground">
