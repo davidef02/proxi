@@ -647,6 +647,19 @@ fn answer_payload(kind: &str, answer: &Map<String, Value>, issues: &mut Vec<Stri
         if let Some(note) = optional_string(answer, "note", "answer.note", issues) {
             out.insert("note".to_string(), json!(note));
         }
+        if let Some(text) = optional_string(answer, "text", "answer.text", issues) {
+            out.insert("text".to_string(), json!(text));
+        }
+        match answer.get("revealedOptions") {
+            Some(Value::Bool(revealed)) => {
+                out.insert("revealedOptions".to_string(), json!(revealed));
+            }
+            Some(other) => issues.push(issue(
+                "answer.revealedOptions",
+                &invalid_type("boolean", Some(other)),
+            )),
+            None => {}
+        }
         return Value::Object(out);
     }
 
@@ -696,6 +709,14 @@ struct StateFile<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     last_turn: Option<&'a LastTurn>,
     can_retry: bool,
+}
+
+fn ungraded_index(items: &[Value]) -> Option<usize> {
+    items.iter().rposition(|item| {
+        item.get("kind").and_then(Value::as_str) == Some("quiz")
+            && item.get("result").is_some_and(Value::is_object)
+            && tools::util::awaiting_grade(&item["input"], &item["result"])
+    })
 }
 
 impl SessionData {
@@ -1328,6 +1349,26 @@ impl tools::ToolHost for SessionToolHost {
             .data
             .open_problem
             .take()
+    }
+
+    fn ungraded_quiz(&self) -> Option<Value> {
+        let guard = self.session.lock().expect("session lock");
+        let index = ungraded_index(&guard.data.state.items)?;
+        Some(guard.data.state.items[index].clone())
+    }
+
+    fn settle_ungraded(&self, outcome: &str, diagnosis: &str) -> Option<Value> {
+        let mut guard = self.session.lock().expect("session lock");
+        let index = ungraded_index(&guard.data.state.items)?;
+        let clone = {
+            let item = &mut guard.data.state.items[index];
+            item["result"] = tools::util::apply_grade(&item["result"], outcome, diagnosis);
+            item.clone()
+        };
+        guard.data.notify(ServerEvent::Item {
+            item: clone.clone(),
+        });
+        Some(clone)
     }
 
     fn log_progress(&self, record: Map<String, Value>) -> Result<(), String> {
@@ -2148,7 +2189,7 @@ impl SessionManager {
                 match kind.as_str() {
                     "quiz" => {
                         let input = item.get("input").cloned().unwrap_or(Value::Null);
-                        item["result"] = tools::util::grade_quiz(&input, &payload);
+                        item["result"] = tools::util::settle_answer(&input, &payload);
                     }
                     "ask" => item["answer"] = payload.clone(),
                     _ => item["decision"] = payload.clone(),
@@ -2904,6 +2945,18 @@ mod tests {
             r#"{"requestId":"r","kind":"quiz","answer":{"selected":["a"],"dontKnow":false,"confidence":5,"note":"n"}}"#
         );
         assert_eq!(
+            serde_json::to_string(
+                &validate_answer(&json!({
+                    "requestId": "r",
+                    "kind": "quiz",
+                    "answer": {"selected": [], "dontKnow": false, "revealedOptions": true, "text": "t", "confidence": 5},
+                }))
+                .unwrap()
+            )
+            .unwrap(),
+            r#"{"requestId":"r","kind":"quiz","answer":{"selected":[],"dontKnow":false,"confidence":5,"text":"t","revealedOptions":true}}"#
+        );
+        assert_eq!(
             validate_answer(&json!({
                 "requestId": "r",
                 "kind": "ask",
@@ -2941,6 +2994,14 @@ mod tests {
             (
                 json!({"requestId": "r", "kind": "quiz", "answer": {"selected": [], "dontKnow": false, "note": "x".repeat(5001)}}),
                 "answer.note: Too big: expected string to have <=5000 characters",
+            ),
+            (
+                json!({"requestId": "r", "kind": "quiz", "answer": {"selected": [], "dontKnow": false, "revealedOptions": "x"}}),
+                "answer.revealedOptions: Invalid input: expected boolean, received string",
+            ),
+            (
+                json!({"requestId": "r", "kind": "quiz", "answer": {"selected": [], "dontKnow": false, "text": "x".repeat(5001)}}),
+                "answer.text: Too big: expected string to have <=5000 characters",
             ),
         ];
         for (body, message) in cases {
@@ -3237,5 +3298,63 @@ mod tests {
                 .insert(id, s_busy);
         }
         assert_eq!(manager.live_count(), 3);
+    }
+
+    #[test]
+    fn a_legacy_state_loads_and_has_no_ungraded_quiz() {
+        let item = json!({
+            "id": "req:1",
+            "at": "A",
+            "kind": "quiz",
+            "requestId": "1",
+            "displayOrder": [1, 0],
+            "input": {
+                "kind": "probe",
+                "question": "Q",
+                "options": [{"label": "A"}, {"label": "B"}],
+                "explanation": "E",
+                "correctAnswer": "B"
+            },
+            "result": {"selected": ["B"], "dontKnow": false, "confidence": 80, "correct": true}
+        });
+        let state: SessionState = serde_json::from_value(json!({
+            "id": "legacy",
+            "config": {"kind": "teach", "course": "demo"},
+            "title": "T",
+            "createdAt": "C",
+            "updatedAt": "U",
+            "status": "idle",
+            "usage": {"inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0, "cacheCreationTokens": 0, "turns": 1},
+            "items": [item.clone()],
+            "pendingRequestId": null,
+            "plan": null,
+            "exercises": []
+        }))
+        .unwrap();
+
+        assert_eq!(serde_json::to_value(&state.items[0]).unwrap(), item);
+        assert_eq!(ungraded_index(&state.items), None);
+    }
+
+    #[test]
+    fn ungraded_index_finds_only_an_answered_free_quiz_without_outcome() {
+        let ungraded = json!({
+            "id": "req:1",
+            "kind": "quiz",
+            "input": {"kind": "probe", "type": "explain", "question": "Q", "explanation": "E"},
+            "result": {"selected": [], "dontKnow": false, "text": "t"}
+        });
+        assert_eq!(ungraded_index(&[ungraded.clone()]), Some(0));
+
+        let mut graded = ungraded;
+        graded["result"] = tools::util::apply_grade(&graded["result"], "partial", "D");
+        assert_eq!(ungraded_index(&[graded]), None);
+
+        let cancelled = json!({
+            "id": "req:2",
+            "kind": "quiz",
+            "input": {"kind": "probe", "type": "explain", "question": "Q", "explanation": "E"}
+        });
+        assert_eq!(ungraded_index(&[cancelled]), None);
     }
 }

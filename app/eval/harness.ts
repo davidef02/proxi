@@ -145,19 +145,26 @@ export async function runScenario(
 
     const quizAnswer = (input: QuizInput): { answer: QuizAnswer; label: string } => {
       const targets = targetsOf(input.question);
-      const correct: QuizAnswer = {
-        selected: Array.isArray(input.correctAnswer) ? [...input.correctAnswer] : [input.correctAnswer],
-        dontKnow: false,
-        confidence: 90,
-      };
+      // Free types have no options to pick: the "right" answer is the model answer as text, so the
+      // tutor receives something to grade and the label never claims a graded "corretto".
+      const free = input.type !== undefined && input.type !== "mcq";
+      const correctSelected = Array.isArray(input.correctAnswer)
+        ? [...input.correctAnswer]
+        : input.correctAnswer !== undefined
+          ? [input.correctAnswer]
+          : [];
+      const right = (confidence: number): { answer: QuizAnswer; label: string } =>
+        free
+          ? { answer: { selected: [], dontKnow: false, confidence, text: input.explanation }, label: `risposta modello (${confidence})` }
+          : { answer: { selected: correctSelected, dontKnow: false, confidence }, label: `corretto (${confidence})` };
       if (isPureVue(input.question) && targets.length > 0 && targets.every((c) => c.status === "solid" || c.status === "taught")) {
-        return { answer: correct, label: "corretto (90)" };
+        return right(90);
       }
-      if (targets.some((c) => c.status === "shaky")) return { answer: { ...correct, confidence: 20 }, label: "corretto (20)" };
+      if (targets.some((c) => c.status === "shaky")) return right(20);
       if (targets.some((c) => c.status === "missed")) return { answer: { selected: [], dontKnow: true }, label: "non lo so" };
       // Nuxt question, or nothing the fixture knows: bracket the edge on the first one, then stop guessing.
-      if (input.kind !== "probe") return { answer: { ...correct, confidence: 80 }, label: "corretto (80)" };
-      if (fallbackProbes++ === 0) return { answer: { ...correct, confidence: 80 }, label: "corretto (80)" };
+      if (input.kind !== "probe") return right(80);
+      if (fallbackProbes++ === 0) return right(80);
       return { answer: { selected: [], dontKnow: true }, label: "non lo so" };
     };
 
@@ -186,7 +193,7 @@ export async function runScenario(
           if (item.input.kind === "probe") {
             probes.push({
               question: item.input.question,
-              options: item.input.options.map((o) => o.label),
+              options: (item.input.options ?? []).map((o) => o.label),
               answer: label,
             });
             const where = targetsOf(item.input.question).map((c) => c.id).join(",") || "nuxt";

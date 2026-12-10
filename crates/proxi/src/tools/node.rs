@@ -1152,7 +1152,7 @@ fn passed_check(host: &dyn ToolHost, plan_node: &str) -> bool {
                 .is_some_and(|refs| refs.iter().any(|value| value.as_str() == Some(plan_node)))
     });
     latest.is_some_and(|record| {
-        record.get("correct") == Some(&Value::Bool(true)) && !js::truthy(record.get("dontKnow"))
+        crate::knowledge::outcome_of(&record) == Some(crate::knowledge::Outcome::Correct)
     })
 }
 
@@ -1796,6 +1796,31 @@ mod tests {
         // a passed check keeps them
         host.log_progress(progress(&host, "N1", true))
             .expect("append a passed check");
+        let passed = host
+            .call(&TOOL, node_in(json!({"ankiParams": anki})))
+            .await;
+        assert!(!passed.text.contains("removed"), "{}", passed.text);
+        assert!(lesson_html(&host).contains("targetQuestion"));
+    }
+
+    #[tokio::test]
+    async fn anki_params_need_a_correct_outcome_not_a_partial_one() {
+        let anki = json!({"targetQuestion": "Q?", "targetFact": "F"});
+        let mut config = teach();
+        config["ankiOptIn"] = json!(true);
+        let host = FakeHost::with_lesson(config, DAG);
+
+        let mut partial = progress(&host, "N1", false);
+        partial.insert("outcome".into(), json!("partial"));
+        host.log_progress(partial).expect("append partial check");
+        let out = host
+            .call(&TOOL, node_in(json!({"ankiParams": anki})))
+            .await;
+        assert!(out.text.contains("kept after the check passes"), "{}", out.text);
+
+        let mut correct = progress(&host, "N1", true);
+        correct.insert("outcome".into(), json!("correct"));
+        host.log_progress(correct).expect("append correct check");
         let passed = host
             .call(&TOOL, node_in(json!({"ankiParams": anki})))
             .await;

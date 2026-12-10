@@ -173,6 +173,16 @@ Every diagnostic quiz must adhere to strict parallelism:
 5. **Include "I Don't Know"**: Use explicit calibration to distinguish honest knowledge gaps from lucky guesses.
 6. **Uniform LaTeX**: Ensure uniform mathematical formatting across all options without mixing plain text and LaTeX.
 
+### Grading free answers
+
+Free answers (`short-answer`, `explain`, `find-error`) are graded by the teacher with `grade_answer`:
+
+- **Correct**: every essential point is there, in any words; a dictation slip or a missing formality is not an error.
+- **Partial**: the core idea is there with a gap, an imprecision or a step he cannot justify; or he picked the right option only after revealing the options.
+- **Wrong**: the core idea is missing, or the answer follows a wrong model.
+
+The diagnosis (one Italian paragraph, "tu") names what holds, what is missing or wrong, and the model that produced the gap. Only `correct` passes a check and unlocks an Anki card; after `partial`, remediate and ask a fresh check.
+
 ### Exemplar Quizzes (Before vs After)
 
 #### Calculus / Mathematics

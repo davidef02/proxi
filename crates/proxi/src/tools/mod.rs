@@ -41,6 +41,7 @@ pub mod curriculum;
 pub mod dispatch;
 pub mod exercise;
 pub mod finish;
+pub mod grade;
 pub mod lessontext;
 pub mod node;
 pub mod plan;
@@ -138,6 +139,15 @@ pub trait ToolHost: Send + Sync {
     fn open_problem(&self, item: Value) -> Option<String>;
     /// The open problem, if any: `(id, input)`.
     fn take_problem(&self) -> Option<(String, Value)>;
+    /// The answered free-answer quiz item still waiting for `grade_answer` (`input`, `result`), if any.
+    fn ungraded_quiz(&self) -> Option<Value> {
+        None
+    }
+    /// Under one lock: merges `util::apply_grade` into the ungraded quiz item's `result`, shows the
+    /// updated card and returns the settled item; `None` when nothing waits for a grade.
+    fn settle_ungraded(&self, _outcome: &str, _diagnosis: &str) -> Option<Value> {
+        None
+    }
     /// Pushes the interactive card and waits for the learner's answer.
     fn request(&self, item: Value) -> Result<oneshot::Receiver<Result<Value, Cancelled>>, Cancelled>;
     /// Pushes or upserts a non-blocking item; returns its id.
@@ -252,6 +262,7 @@ pub fn tools_for(config: &Map<String, Value>, data_root: &Path) -> Vec<&'static 
     let mut tools: Vec<&'static ToolDef> = match config.get("kind").and_then(Value::as_str) {
         Some("plan") => vec![
             &quiz::TOOL,
+            &grade::TOOL,
             &ask::TOOL,
             &curriculum::TOOL,
             &dispatch::RESEARCH,
@@ -259,6 +270,7 @@ pub fn tools_for(config: &Map<String, Value>, data_root: &Path) -> Vec<&'static 
         Some("practice") => {
             let mut list = vec![
                 &quiz::TOOL,
+                &grade::TOOL,
                 &ask::TOOL,
                 &practice::PROBLEM,
                 &practice::CONCLUDE,
@@ -272,6 +284,7 @@ pub fn tools_for(config: &Map<String, Value>, data_root: &Path) -> Vec<&'static 
         _ => {
             let mut list = vec![
                 &quiz::TOOL,
+                &grade::TOOL,
                 &ask::TOOL,
                 &plan::TOOL,
                 &node::TOOL,
@@ -336,6 +349,7 @@ mod tests {
             ),
             [
                 "quiz",
+                "grade_answer",
                 "ask",
                 "propose_plan",
                 "write_node",
@@ -354,7 +368,7 @@ mod tests {
 
         // The Anki tool sits right after `demo`, before the exercise pair.
         let with_anki = names(json!({"kind": "teach", "course": "demo", "ankiOptIn": true}), &with_package);
-        assert_eq!(with_anki.len(), 15, "{with_anki:?}");
+        assert_eq!(with_anki.len(), 16, "{with_anki:?}");
         let demo = with_anki
             .iter()
             .position(|name| *name == "demo")
@@ -365,6 +379,7 @@ mod tests {
             names(json!({"kind": "plan", "course": "demo"}), &with_package),
             [
                 "quiz",
+                "grade_answer",
                 "ask",
                 "propose_curriculum",
                 "research",
@@ -378,6 +393,7 @@ mod tests {
             names(json!({"kind": "practice", "course": "demo"}), &with_package),
             [
                 "quiz",
+                "grade_answer",
                 "ask",
                 "problem",
                 "conclude",
@@ -401,6 +417,7 @@ mod tests {
             names(json!({"kind": "practice", "course": "demo"}), &without),
             [
                 "quiz",
+                "grade_answer",
                 "ask",
                 "problem",
                 "conclude",
