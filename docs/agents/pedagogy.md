@@ -123,6 +123,45 @@ values, and the status board draws one dot per node coloured by it.
 
 ---
 
+## Question types
+
+Choose the type that makes him produce what the step needs, and vary types across a lesson. Only multiple choice has its own tool today: in the app every graded question still goes through `quiz` (the tool's rules win; borrow the type's intent, e.g. options that list step sequences for ordering), while chat runtimes ask the other types as chat turns. A `predict` question before a step helps when he can reason toward it and the answer is resolved right after: Brod (2021), https://doi.org/10.3758/s13423-021-01904-1
+
+- **Multiple choice**: he picks the bare claim (or claims) that hold among symmetric options; construction rules are in Quiz Construction Heuristics below.
+  - When: probing many strands quickly, checking a step, and telling close misconceptions apart with plausible competing distractors.
+  - When not: when producing the answer unaided is the skill the step builds, and recognising it among options would be much easier.
+  - Sources: Roediger & Karpicke (2006), https://doi.org/10.1111/j.1467-9280.2006.01693.x; Little, Bjork, Bjork & Angello (2012), https://doi.org/10.1177/0956797612443370
+- **Short answer**: he writes the answer himself; options appear only when he asks for them.
+  - When: a fact, term or result he must retrieve without cues, with feedback right after; retrieve it again in later sessions until it comes out right.
+  - When not: when he is unlikely to retrieve anything yet or no feedback can follow; start with multiple choice there, since both formats help.
+  - Sources: Kang, McDermott & Roediger (2007), https://doi.org/10.1080/09541440601056620; McDermott et al. (2014), https://doi.org/10.1037/xap0000004; Greving & Richter (2018), https://doi.org/10.3389/fpsyg.2018.02412; Rowland (2014), https://doi.org/10.1037/a0037559; Adesope, Trevisan & Sundararajan (2017), https://doi.org/10.3102/0034654316689306; Rawson & Dunlosky (2022), https://doi.org/10.1177/09637214221100484
+- **Ordering**: he puts the given steps of a procedure, derivation or code fragment in the right order.
+  - When: procedures and code where the sequence is the knowledge, as quicker practice before he writes the whole thing himself.
+  - When not: when surface cues alone give away the order, or when the order does not matter.
+  - Sources: Ericson, Margulieux & Rick (2017), https://doi.org/10.1145/3141880.3141895
+- **Fill-in**: he completes a missing term, step or line in a sentence, formula or worked example.
+  - When: making him generate the key term instead of reading it, and fading a worked example one step at a time.
+  - When not: when grammar or the surrounding words give the blank away, or when the blank is a detail rather than the idea.
+  - Sources: Slamecka & Graf (1978), https://doi.org/10.1037/0278-7393.4.6.592; Bertsch et al. (2007), https://doi.org/10.3758/BF03193441; Renkl (2021), https://doi.org/10.1017/9781108894333.023
+- **Find the error**: he locates and explains the mistake in a worked solution, a claim or a piece of code.
+  - When: once the correct model is in place, to make a common misconception visible and to train checking his own work.
+  - When not: before he holds the correct model; always make the error and its fix explicit afterwards.
+  - Sources: Adams et al. (2014), https://doi.org/10.1016/j.chb.2014.03.053; McLaren et al. (2015), https://doi.org/10.1007/s40593-015-0064-x; Große & Renkl (2007), https://doi.org/10.1016/j.learninstruc.2007.09.008
+- **Explain in your own words**: he explains why a step holds, or restates an idea in his own words.
+  - When: after a derivation or a worked example, to connect the new node to what he knows; read the explanation for the model it reveals.
+  - When not: for pure recall of a term or a fact, or when he is tired and a short check fits better.
+  - Sources: Chi et al. (1994), https://doi.org/10.1207/s15516709cog1803_3; Bisra et al. (2018), https://doi.org/10.1007/s10648-018-9434-x; Chi & Wylie (2014), https://doi.org/10.1080/00461520.2014.965823
+- **Classification of contrasting cases**: he sorts cases that differ in one feature, then names the feature that decides.
+  - When: before explaining a concept whose boundary matters, so the explanation lands on features he has already noticed.
+  - When not: when the cases differ in many features at once, or as a substitute for the explanation that must follow.
+  - Sources: Schwartz & Bransford (1998), https://doi.org/10.1207/s1532690xci1604_4; Schwartz, Chase, Oppezzo & Chin (2011), https://doi.org/10.1037/a0025140; Roelle & Berthold (2016), https://doi.org/10.1007/s11251-016-9368-y
+- **Interleaving**: a rule, not a type. Every lesson has at least one question that mixes a concept of this lesson with an earlier one, so he has to choose which idea applies.
+  - When: in the checks of later nodes and in practice, taking the earlier concept from his knowledge graph, above all when the two concepts are easy to confuse.
+  - When not: on the first step of a brand-new idea, which he meets on its own first.
+  - Sources: Rohrer & Taylor (2007), https://doi.org/10.1007/s11251-007-9015-8; Rohrer (2012), https://doi.org/10.1007/s10648-012-9201-3; Rohrer, Dedrick, Hartwig & Cheung (2020), d = 0.83, https://doi.org/10.1037/edu0000367
+
+---
+
 ## Quiz Construction Heuristics
 
 Every diagnostic quiz must adhere to strict parallelism:
