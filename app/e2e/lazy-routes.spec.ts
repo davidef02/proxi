@@ -65,6 +65,10 @@ test("every lazy route requests a lazy chunk and renders its page", async ({ pag
     await expect(page.getByRole("link", { name: "Indietro" })).toHaveCount(0);
   });
 
+  await openLazy("/#/guida-anki", async () => {
+    await expect(page.getByRole("heading", { level: 1, name: "Come configurare Anki" })).toBeVisible();
+  });
+
   await page.route("**/api/exercises/demo/01-combinazioni-lineari", (route) =>
     route.fulfill({
       json: {

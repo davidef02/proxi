@@ -10,6 +10,16 @@
       ],
       "description": "probe = level mapping; predict = before teaching a node; check = after teaching it"
     },
+    "type": {
+      "type": "string",
+      "enum": [
+        "mcq",
+        "short-answer",
+        "explain",
+        "find-error"
+      ],
+      "description": "mcq (default) = options graded by the app. short-answer = a short typed answer, with optional hidden options he may reveal. explain = he explains in his own words. find-error = the question shows a worked solution with one error; he says where and why. Free types come back as text for you to grade with grade_answer."
+    },
     "nodeId": {
       "description": "Plan node id such as \"N3\". Required for predict and check.",
       "type": "string",
@@ -18,7 +28,7 @@
     "question": {
       "type": "string",
       "minLength": 1,
-      "description": "Exactly one question; markdown and LaTeX allowed."
+      "description": "Exactly one question; markdown and LaTeX allowed. For find-error, include the worked solution."
     },
     "options": {
       "minItems": 2,
@@ -40,7 +50,7 @@
           "label"
         ]
       },
-      "description": "2 to 6 bare claims. Never add an I-dont-know option: the app adds it."
+      "description": "mcq: 2 to 6 bare claims (required). short-answer: optional hidden options, shown only if he asks. None for explain and find-error. Never add an I-dont-know option: the app adds it."
     },
     "multiSelect": {
       "description": "Set when more than one option is correct.",
@@ -49,7 +59,7 @@
     "explanation": {
       "type": "string",
       "minLength": 1,
-      "description": "Shown after answering, whether right or wrong."
+      "description": "Shown after answering, whether right or wrong. For the free types: the model answer, shown after your grade."
     },
     "correctAnswer": {
       "anyOf": [
@@ -63,7 +73,7 @@
           }
         }
       ],
-      "description": "Option value(s) (the label when no value was given), not positions."
+      "description": "Option value(s) (the label when no value was given), not positions. Required whenever options are given."
     },
     "misconceptions": {
       "description": "Per wrong option: the misconception it probes.",
@@ -88,8 +98,6 @@
   "required": [
     "kind",
     "question",
-    "options",
-    "explanation",
-    "correctAnswer"
+    "explanation"
   ]
 }

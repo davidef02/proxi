@@ -50,6 +50,7 @@ pub struct FakeHost {
     changed: Mutex<usize>,
     exercises: Mutex<Vec<Value>>,
     problem: Mutex<Option<(String, Value)>>,
+    ungraded: Mutex<Option<Value>>,
     node: Mutex<Option<PathBuf>>,
     installs: Installs,
     anki_url: Mutex<Option<String>>,
@@ -82,6 +83,7 @@ impl FakeHost {
             changed: Mutex::new(0),
             exercises: Mutex::new(Vec::new()),
             problem: Mutex::new(None),
+            ungraded: Mutex::new(None),
             node: Mutex::new(None),
             installs: Installs::default(),
             // A closed port: no test ever reaches a real Anki.
@@ -188,6 +190,10 @@ impl FakeHost {
     pub fn set_semantic(&self, semantic: Arc<SemanticSearch>) {
         *self.semantic.lock().expect("fake lock") = semantic;
     }
+
+    pub fn set_ungraded(&self, item: Option<Value>) {
+        *self.ungraded.lock().expect("fake lock") = item;
+    }
 }
 
 impl ToolHost for FakeHost {
@@ -280,19 +286,45 @@ impl ToolHost for FakeHost {
         self.problem.lock().expect("fake lock").take()
     }
 
+    fn ungraded_quiz(&self) -> Option<Value> {
+        self.ungraded.lock().expect("fake lock").clone()
+    }
+
+    fn settle_ungraded(&self, outcome: &str, diagnosis: &str) -> Option<Value> {
+        let mut item = self.ungraded.lock().expect("fake lock").take()?;
+        item["result"] = util::apply_grade(&item["result"], outcome, diagnosis);
+        self.emit(item.clone());
+        Some(item)
+    }
+
     fn request(&self, item: Value) -> Result<oneshot::Receiver<Result<Value, Cancelled>>, Cancelled> {
-        self.requests.lock().expect("fake lock").push(item);
+        let req_len = {
+            let mut requests = self.requests.lock().expect("fake lock");
+            requests.push(item.clone());
+            requests.len()
+        };
         let answer = self
             .answers
             .lock()
             .expect("fake lock")
             .pop_front()
             .expect("fakeContext: no answer queued");
-        if answer.is_err() {
+        let Ok(answer) = answer else {
             return Err(Cancelled);
+        };
+        if item.get("kind").and_then(Value::as_str) == Some("quiz") {
+            let result = util::settle_answer(&item["input"], &answer);
+            if util::awaiting_grade(&item["input"], &result) {
+                *self.ungraded.lock().expect("fake lock") = Some(json!({
+                    "id": format!("fake-quiz-{req_len}"),
+                    "kind": "quiz",
+                    "input": item["input"],
+                    "result": result,
+                }));
+            }
         }
         let (tx, rx) = oneshot::channel();
-        let _ = tx.send(answer);
+        let _ = tx.send(Ok(answer));
         Ok(rx)
     }
 

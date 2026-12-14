@@ -182,3 +182,10 @@ test("session route handles course, empty course, unloaded session, and lezioni-
     { label: "Sessione libera" },
   ]);
 });
+
+test("anki guide route: Proxi › Come configurare Anki", () => {
+  assert.deepEqual(breadcrumbSegments({ name: "ankiGuide" }, data), [
+    { label: "Proxi", href: "#/" },
+    { label: "Come configurare Anki" },
+  ]);
+});

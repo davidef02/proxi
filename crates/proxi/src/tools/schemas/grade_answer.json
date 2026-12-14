@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "correct",
+        "partial",
+        "wrong"
+      ],
+      "description": "correct = every essential point, in any words; partial = the core idea with a gap or an imprecision (or a right choice after revealing the options); wrong = the core idea missing, or a wrong model."
+    },
+    "diagnosis": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One paragraph in Italian, addressed with tu: what holds, what is missing or wrong, and the model that produced it. Shown on his card."
+    }
+  },
+  "required": [
+    "outcome",
+    "diagnosis"
+  ]
+}
