@@ -762,4 +762,52 @@ mod tests {
             json!("finish")
         );
     }
+
+    #[tokio::test]
+    async fn an_interleaved_quiz_on_another_courses_concept_unlocks_the_close_and_updates_both_concepts()
+    {
+        let host = approved_lesson(teach(false));
+        host.write_lesson_doc("other", "0001-fuori.html", "fuori", &["beta"]);
+        host.write_concepts(&[("n_fuori", "other/0001-fuori", "beta")]);
+
+        let refused = host.call(&TOOL, fin()).await;
+        assert!(refused.is_error);
+        assert!(refused.text.contains("interleaving rule"), "{}", refused.text);
+
+        host.queue_answer(json!({"selected": ["A"], "dontKnow": false}));
+        let quizzed = host
+            .call(
+                &crate::tools::quiz::TOOL,
+                json!({
+                    "kind": "check",
+                    "nodeId": "N1",
+                    "question": "Q?",
+                    "options": [{"label": "A"}, {"label": "B"}],
+                    "explanation": "e",
+                    "correctAnswer": "B",
+                    "alsoTests": ["n_fuori"],
+                }),
+            )
+            .await;
+        assert!(!quizzed.is_error, "{}", quizzed.text);
+
+        let closed = host.call(&TOOL, fin()).await;
+        assert!(!closed.is_error, "{}", closed.text);
+        let result: Value = serde_json::from_str(&closed.text).expect("a JSON result");
+        assert!(
+            js::js_string(result.get("recordPath")).starts_with("courses/demo/learning-records/"),
+            "{}",
+            closed.text
+        );
+
+        let map = knowledge::build_knowledge_map(host.data_root()).expect("map");
+        for key in ["other/fuori#beta", "demo/il-primo-passo#prima-cosa"] {
+            let node = map
+                .nodes
+                .iter()
+                .find(|n| n.json.get("key").and_then(Value::as_str) == Some(key))
+                .unwrap_or_else(|| panic!("missing node {key}"));
+            assert_eq!(node.status, knowledge::Status::Missed, "node {key}");
+        }
+    }
 }
