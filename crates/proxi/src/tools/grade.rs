@@ -6,10 +6,10 @@ use crate::sessions::{invalid_type, issue};
 use crate::tools::util;
 use crate::tools::{ToolDef, ToolFuture, ToolHost, ToolOutcome};
 
-/// Grades the learner's free answer to the last `short-answer`, `explain`, or `find-error` quiz.
+/// Grades the learner's free answer to the last `short-answer`, `explain`, `find-error`, or `fill-in` quiz.
 pub const TOOL: ToolDef = ToolDef {
     name: "grade_answer",
-    description: "Grade the learner's free answer to the last short-answer, explain or find-error quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
+    description: "Grade the learner's free answer to the last short-answer, explain, find-error or fill-in quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
     schema,
     validate,
     run,
@@ -24,7 +24,7 @@ fn schema() -> Value {
 const BAD_OUTCOME: &str = "Invalid option: expected one of \"correct\"|\"partial\"|\"wrong\"";
 const MISSING_STRING: &str = "Invalid input: expected string, received undefined";
 const TOO_SMALL_ONE: &str = "Too small: expected string to have >=1 characters";
-const NO_UNGRADED: &str = "No free answer is waiting for a grade: grade_answer only follows a short-answer, explain or find-error quiz he answered in his own words.";
+const NO_UNGRADED: &str = "No free answer is waiting for a grade: grade_answer only follows a short-answer, explain, find-error or fill-in quiz he answered in his own words.";
 
 fn validate(input: &Value) -> Result<Value, Vec<String>> {
     let Some(object) = input.as_object() else {

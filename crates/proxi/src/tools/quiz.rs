@@ -11,7 +11,7 @@ use crate::tools::{Cancelled, ToolDef, ToolFuture, ToolHost, ToolOutcome};
 /// Node's `quizTool`.
 pub const TOOL: ToolDef = ToolDef {
     name: "quiz",
-    description: "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type short-answer, explain or find-error: he types or dictates the answer, which comes back as text for you to grade with grade_answer. Use for probes, predictions and checks.",
+    description: "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type ordering (steps) or classification (categories, cases): graded by the app with partial credit. type short-answer, explain, find-error or fill-in (text with ___ blanks, blanks): he types or dictates the answer, which comes back for you to grade with grade_answer. Use for probes, predictions and checks.",
     schema,
     validate,
     run,
@@ -25,8 +25,7 @@ fn schema() -> Value {
 const TOO_SMALL_ONE: &str = "Too small: expected string to have >=1 characters";
 const MISSING_STRING: &str = "Invalid input: expected string, received undefined";
 const BAD_KIND: &str = "Invalid option: expected one of \"probe\"|\"predict\"|\"check\"";
-const BAD_TYPE: &str =
-    "Invalid option: expected one of \"mcq\"|\"short-answer\"|\"explain\"|\"find-error\"";
+const BAD_TYPE: &str = "Invalid option: expected one of \"mcq\"|\"short-answer\"|\"explain\"|\"find-error\"|\"ordering\"|\"fill-in\"|\"classification\"";
 
 /// Node's `quizSchema`, hand-rolled: the cleaned data or one `"<path>: <message>"` per issue.
 fn validate(input: &Value) -> Result<Value, Vec<String>> {
@@ -48,7 +47,13 @@ fn validate(input: &Value) -> Result<Value, Vec<String>> {
         Some(Value::String(quiz_type))
             if matches!(
                 quiz_type.as_str(),
-                "mcq" | "short-answer" | "explain" | "find-error"
+                "mcq"
+                    | "short-answer"
+                    | "explain"
+                    | "find-error"
+                    | "ordering"
+                    | "fill-in"
+                    | "classification"
             ) =>
         {
             data.insert("type".to_string(), Value::String(quiz_type.clone()));
@@ -57,7 +62,14 @@ fn validate(input: &Value) -> Result<Value, Vec<String>> {
     }
     let mcq = !matches!(
         object.get("type").and_then(Value::as_str),
-        Some("short-answer" | "explain" | "find-error")
+        Some(
+            "short-answer"
+                | "explain"
+                | "find-error"
+                | "ordering"
+                | "fill-in"
+                | "classification"
+        )
     );
 
     if let Some(node_id) = object.get("nodeId") {
@@ -164,6 +176,45 @@ fn validate(input: &Value) -> Result<Value, Vec<String>> {
         }
     }
 
+    read_strings(object, "steps", 2, 8, &mut issues, &mut data);
+
+    match object.get("text") {
+        None => {}
+        Some(Value::String(text)) if text.is_empty() => {
+            issues.push(issue("text", TOO_SMALL_ONE));
+        }
+        Some(Value::String(text)) => {
+            data.insert("text".to_string(), Value::String(text.clone()));
+        }
+        Some(other) => issues.push(issue("text", &invalid_type("string", Some(other)))),
+    }
+
+    read_strings(object, "blanks", 1, 8, &mut issues, &mut data);
+    read_strings(object, "categories", 2, 4, &mut issues, &mut data);
+
+    if let Some(cases) = object.get("cases") {
+        match cases.as_array() {
+            None => issues.push(issue("cases", &invalid_type("array", Some(cases)))),
+            Some(items) if items.len() > 8 => {
+                issues.push(issue("cases", "Too big: expected array to have <=8 items"));
+            }
+            Some(items) => {
+                let mut clean = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    let path = format!("cases.{index}");
+                    match item.as_object() {
+                        None => issues.push(issue(&path, &invalid_type("object", Some(item)))),
+                        Some(case) => clean.push(read_case(case, &path, &mut issues)),
+                    }
+                }
+                if items.len() < 2 {
+                    issues.push(issue("cases", "Too small: expected array to have >=2 items"));
+                }
+                data.insert("cases".to_string(), Value::Array(clean));
+            }
+        }
+    }
+
     if issues.is_empty() {
         Ok(Value::Object(data))
     } else {
@@ -212,6 +263,68 @@ fn read_misconception(
         match item.get(key) {
             Some(Value::String(_)) => {
                 clean.insert(key.to_string(), item[key].clone());
+            }
+            Some(other) => issues.push(issue(
+                &format!("{path}.{key}"),
+                &invalid_type("string", Some(other)),
+            )),
+            None => issues.push(issue(&format!("{path}.{key}"), MISSING_STRING)),
+        }
+    }
+    Value::Object(clean)
+}
+
+fn read_strings(
+    object: &Map<String, Value>,
+    key: &str,
+    min: usize,
+    max: usize,
+    issues: &mut Vec<String>,
+    data: &mut Map<String, Value>,
+) {
+    let Some(value) = object.get(key) else {
+        return;
+    };
+    let Some(items) = value.as_array() else {
+        issues.push(issue(key, &invalid_type("array", Some(value))));
+        return;
+    };
+    if items.len() > max {
+        issues.push(issue(
+            key,
+            &format!("Too big: expected array to have <={max} items"),
+        ));
+        return;
+    }
+    let mut clean = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let path = format!("{key}.{index}");
+        match item {
+            Value::String(text) if text.is_empty() => {
+                issues.push(issue(&path, TOO_SMALL_ONE));
+            }
+            Value::String(_) => clean.push(item.clone()),
+            other => issues.push(issue(&path, &invalid_type("string", Some(other)))),
+        }
+    }
+    if items.len() < min {
+        issues.push(issue(
+            key,
+            &format!("Too small: expected array to have >={min} items"),
+        ));
+    }
+    data.insert(key.to_string(), Value::Array(clean));
+}
+
+fn read_case(item: &Map<String, Value>, path: &str, issues: &mut Vec<String>) -> Value {
+    let mut clean = Map::new();
+    for key in ["text", "category"] {
+        match item.get(key) {
+            Some(Value::String(value)) if value.is_empty() => {
+                issues.push(issue(&format!("{path}.{key}"), TOO_SMALL_ONE));
+            }
+            Some(Value::String(value)) => {
+                clean.insert(key.to_string(), Value::String(value.clone()));
             }
             Some(other) => issues.push(issue(
                 &format!("{path}.{key}"),
@@ -276,10 +389,12 @@ fn validate_quiz(input: &Value, dag: Option<&str>) -> Vec<String> {
         }
     }
     let quiz_type = util::quiz_type(input);
-    if matches!(quiz_type, "explain" | "find-error")
-        && ["options", "correctAnswer", "multiSelect", "misconceptions"]
-            .iter()
-            .any(|key| input.get(*key).is_some())
+    if matches!(
+        quiz_type,
+        "explain" | "find-error" | "ordering" | "fill-in" | "classification"
+    ) && ["options", "correctAnswer", "multiSelect", "misconceptions"]
+        .iter()
+        .any(|key| input.get(*key).is_some())
     {
         errs.push(format!(
             "type \"{quiz_type}\" takes no options, correctAnswer, multiSelect or misconceptions"
@@ -290,7 +405,109 @@ fn validate_quiz(input: &Value, dag: Option<&str>) -> Vec<String> {
             "type \"short-answer\" needs both options and correctAnswer, or neither".to_string(),
         );
     }
+    let allowed: &[&str] = match quiz_type {
+        "ordering" => &["steps"],
+        "fill-in" => &["text", "blanks"],
+        "classification" => &["categories", "cases"],
+        _ => &[],
+    };
+    let extra: Vec<&str> = ["steps", "text", "blanks", "categories", "cases"]
+        .into_iter()
+        .filter(|key| !allowed.contains(key) && input.get(*key).is_some())
+        .collect();
+    if !extra.is_empty() {
+        errs.push(format!(
+            "type \"{quiz_type}\" takes no {}",
+            extra.join(", ")
+        ));
+    }
+    if quiz_type == "ordering" {
+        match input.get("steps").and_then(Value::as_array) {
+            None => errs.push("type \"ordering\" needs steps".to_string()),
+            Some(steps) => {
+                let texts: Vec<String> = steps.iter().map(|v| js::js_string(Some(v))).collect();
+                if util::unique_count(&texts) != texts.len() {
+                    errs.push("steps must be unique".to_string());
+                }
+            }
+        }
+    }
+    if quiz_type == "fill-in" {
+        match (
+            input.get("text").and_then(Value::as_str),
+            input.get("blanks").and_then(Value::as_array),
+        ) {
+            (Some(text), Some(blanks)) => {
+                let k = count_blanks(text);
+                if k != blanks.len() {
+                    errs.push(format!(
+                        "text has {k} blanks (___) but blanks has {} answers",
+                        blanks.len()
+                    ));
+                }
+            }
+            _ => errs.push("type \"fill-in\" needs text and blanks".to_string()),
+        }
+    }
+    if quiz_type == "classification" {
+        match (
+            input.get("categories").and_then(Value::as_array),
+            input.get("cases").and_then(Value::as_array),
+        ) {
+            (Some(categories), Some(cases)) => {
+                let cats: Vec<String> = categories
+                    .iter()
+                    .map(|v| js::js_string(Some(v)))
+                    .collect();
+                if util::unique_count(&cats) != cats.len() {
+                    errs.push("categories must be unique".to_string());
+                }
+                for case in cases {
+                    let text = js::js_string(case.get("text"));
+                    let category = js::js_string(case.get("category"));
+                    if !cats.contains(&category) {
+                        errs.push(format!(
+                            "case \"{text}\" has category \"{category}\", not one of the categories"
+                        ));
+                    }
+                }
+            }
+            _ => errs.push("type \"classification\" needs categories and cases".to_string()),
+        }
+    }
     errs
+}
+
+fn count_blanks(text: &str) -> usize {
+    let mut count = 0;
+    let mut run = 0;
+    for byte in text.bytes() {
+        if byte == b'_' {
+            run += 1;
+        } else {
+            if run >= 3 {
+                count += 1;
+            }
+            run = 0;
+        }
+    }
+    if run >= 3 {
+        count += 1;
+    }
+    count
+}
+
+fn list_len(input: &Value, key: &str) -> usize {
+    input.get(key).and_then(Value::as_array).map_or(0, Vec::len)
+}
+
+fn unsolved_shuffle(n: usize) -> Vec<usize> {
+    loop {
+        let order = shuffled(n);
+        if n < 2 || order.iter().enumerate().any(|(i, &v)| v != i) {
+            return order;
+        }
+    }
 }
 
 /// Fisher-Yates: `displayOrder` for the card, a permutation of `0..n`.
@@ -330,7 +547,12 @@ async fn quiz(input: Value, host: &dyn ToolHost) -> ToolOutcome {
     }
 
     let options = option_list(&input);
-    let display_order = Value::Array(shuffled(options.len()).into_iter().map(|i| json!(i)).collect());
+    let display = match util::quiz_type(&input) {
+        "ordering" => unsolved_shuffle(list_len(&input, "steps")),
+        "classification" => shuffled(list_len(&input, "cases")),
+        _ => shuffled(options.len()),
+    };
+    let display_order = Value::Array(display.into_iter().map(|i| json!(i)).collect());
     let answer = match host.request(json!({
         "kind": "quiz",
         "input": input.clone(),
@@ -350,13 +572,20 @@ async fn quiz(input: Value, host: &dyn ToolHost) -> ToolOutcome {
             "type".to_string(),
             Value::String(util::quiz_type(&input).to_string()),
         );
-        out.insert(
-            "text".to_string(),
-            result
-                .get("text")
-                .cloned()
-                .unwrap_or_else(|| Value::String(String::new())),
-        );
+        if util::quiz_type(&input) == "fill-in" {
+            out.insert(
+                "blanks".to_string(),
+                result.get("blanks").cloned().unwrap_or_else(|| json!([])),
+            );
+        } else {
+            out.insert(
+                "text".to_string(),
+                result
+                    .get("text")
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(String::new())),
+            );
+        }
         if let Some(confidence) = result.get("confidence") {
             out.insert("confidence".to_string(), confidence.clone());
         }
@@ -386,7 +615,84 @@ async fn quiz(input: Value, host: &dyn ToolHost) -> ToolOutcome {
     util::recompute_plan(host);
 
     let mut out = Map::new();
-    if util::is_free_quiz(&input) {
+    if util::is_structured_quiz(&input) {
+        let quiz_type = util::quiz_type(&input);
+        out.insert("type".to_string(), Value::String(quiz_type.to_string()));
+        out.insert("outcome".to_string(), result["outcome"].clone());
+        out.insert("correct".to_string(), result["correct"].clone());
+        if let Some(dont_know) = result.get("dontKnow") {
+            out.insert("dontKnow".to_string(), dont_know.clone());
+        }
+        let (right, total) = util::structured_score(&input, &result);
+        out.insert("right".to_string(), json!(right));
+        out.insert("total".to_string(), json!(total));
+        if quiz_type == "ordering" {
+            if let Some(order) = result.get("order").and_then(Value::as_array) {
+                let steps = input.get("steps").and_then(Value::as_array);
+                let labels: Vec<Value> = order
+                    .iter()
+                    .filter_map(|v| {
+                        v.as_u64()
+                            .and_then(|i| steps.and_then(|s| s.get(i as usize)))
+                            .cloned()
+                    })
+                    .collect();
+                out.insert("order".to_string(), Value::Array(labels));
+            }
+        } else if let Some(assignments) = result.get("assignments").and_then(Value::as_array) {
+            let cases = input
+                .get("cases")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let items: Vec<Value> = cases
+                .iter()
+                .enumerate()
+                .map(|(i, case)| {
+                    json!({
+                        "case": js::js_string(case.get("text")),
+                        "chosen": assignments.get(i).cloned().unwrap_or(Value::Null),
+                    })
+                })
+                .collect();
+            out.insert("assignments".to_string(), Value::Array(items));
+        }
+        if let Some(confidence) = result.get("confidence") {
+            out.insert("confidence".to_string(), confidence.clone());
+        }
+        if js::truthy(result.get("note")) {
+            out.insert("note".to_string(), result["note"].clone());
+        }
+        if js::truthy(answer.get("thinkingWhileReading")) {
+            out.insert(
+                "thinkingWhileReading".to_string(),
+                answer["thinkingWhileReading"].clone(),
+            );
+        }
+        if result.get("outcome").and_then(Value::as_str) != Some("correct") {
+            let solution = if quiz_type == "ordering" {
+                input.get("steps").cloned().unwrap_or_else(|| json!([]))
+            } else {
+                let cases = input
+                    .get("cases")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                Value::Array(
+                    cases
+                        .iter()
+                        .map(|case| {
+                            json!({
+                                "case": js::js_string(case.get("text")),
+                                "category": js::js_string(case.get("category")),
+                            })
+                        })
+                        .collect(),
+                )
+            };
+            out.insert("solution".to_string(), solution);
+        }
+    } else if util::is_free_quiz(&input) {
         out.insert(
             "type".to_string(),
             Value::String(util::quiz_type(&input).to_string()),
@@ -743,6 +1049,20 @@ mod tests {
             serde_json::to_string(&explain).unwrap(),
             r#"{"kind":"probe","type":"explain","question":"Q?","explanation":"e"}"#
         );
+
+        let ordering = (TOOL.validate)(&json!({
+            "steps": ["a", "b"],
+            "extra": 1,
+            "explanation": "e",
+            "question": "Q?",
+            "type": "ordering",
+            "kind": "probe",
+        }))
+        .expect("valid");
+        assert_eq!(
+            serde_json::to_string(&ordering).unwrap(),
+            r#"{"kind":"probe","type":"ordering","question":"Q?","explanation":"e","steps":["a","b"]}"#
+        );
     }
 
     #[test]
@@ -756,6 +1076,10 @@ mod tests {
             file["required"],
             json!(["kind", "question", "explanation"])
         );
+        assert_eq!(file["properties"]["steps"]["maxItems"], json!(8));
+        assert_eq!(file["properties"]["cases"]["maxItems"], json!(8));
+        assert_eq!(file["properties"]["blanks"]["maxItems"], json!(8));
+        assert_eq!(file["properties"]["categories"]["maxItems"], json!(4));
     }
 
     #[tokio::test]
@@ -939,6 +1263,286 @@ mod tests {
                 "correctAnswer": "B",
             })),
             Err(vec!["options: Invalid input: expected array, received undefined".to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ordering_answer_is_graded_with_partial_credit() {
+        let host = FakeHost::new(config());
+        host.queue_answer(json!({
+            "selected": [],
+            "dontKnow": false,
+            "confidence": 60,
+            "order": [0, 1, 2, 4, 3],
+        }));
+        let out = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "ordering",
+                    "question": "Q?",
+                    "explanation": "e",
+                    "steps": ["uno", "due", "tre", "quattro", "cinque"],
+                }),
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(
+            out.text,
+            r#"{"type":"ordering","outcome":"partial","correct":false,"dontKnow":false,"right":3,"total":5,"order":["uno","due","tre","cinque","quattro"],"confidence":60,"solution":["uno","due","tre","quattro","cinque"]}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&host.progress()[0]).unwrap(),
+            r#"{"nodeRefs":[],"kind":"probe","type":"ordering","question":"Q?","correct":false,"outcome":"partial","dontKnow":false,"confidence":60}"#
+        );
+        let raw_order: Vec<i64> = host.requests()[0]["displayOrder"]
+            .as_array()
+            .expect("displayOrder")
+            .iter()
+            .map(|v| v.as_i64().expect("index"))
+            .collect();
+        assert_ne!(raw_order, vec![0, 1, 2, 3, 4]);
+        let mut sorted = raw_order;
+        sorted.sort();
+        assert_eq!(sorted, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn ordering_outcomes_follow_the_half_rule() {
+        let host = FakeHost::new(config());
+        let input = json!({
+            "kind": "probe",
+            "type": "ordering",
+            "question": "Q?",
+            "explanation": "e",
+            "steps": ["uno", "due", "tre", "quattro", "cinque"],
+        });
+        host.queue_answer(json!({"selected": [], "dontKnow": false, "order": [0, 1, 2, 3, 4]}));
+        host.queue_answer(json!({"selected": [], "dontKnow": false, "order": [0, 1, 2, 4, 3]}));
+        host.queue_answer(json!({"selected": [], "dontKnow": false, "order": [0, 1, 3, 4, 2]}));
+
+        let r1 = host.call(&TOOL, input.clone()).await;
+        let r2 = host.call(&TOOL, input.clone()).await;
+        let r3 = host.call(&TOOL, input).await;
+
+        assert!(!r1.is_error && !r2.is_error && !r3.is_error);
+        let v1: Value = serde_json::from_str(&r1.text).expect("JSON");
+        assert!(v1.get("solution").is_none());
+
+        let outcomes: Vec<String> = host
+            .progress()
+            .iter()
+            .map(|p| p["outcome"].as_str().expect("outcome").to_string())
+            .collect();
+        assert_eq!(outcomes, vec!["correct", "partial", "wrong"]);
+    }
+
+    #[tokio::test]
+    async fn classification_outcomes_follow_the_half_rule() {
+        let host = FakeHost::new(config());
+        let input = json!({
+            "kind": "probe",
+            "type": "classification",
+            "question": "Pari o dispari?",
+            "explanation": "e",
+            "categories": ["Pari", "Dispari"],
+            "cases": [
+                {"text": "2", "category": "Pari"},
+                {"text": "4", "category": "Pari"},
+                {"text": "6", "category": "Pari"},
+                {"text": "1", "category": "Dispari"},
+                {"text": "3", "category": "Dispari"},
+                {"text": "5", "category": "Dispari"},
+            ],
+        });
+        host.queue_answer(json!({"selected": [], "dontKnow": false, "assignments": ["Pari", "Pari", "Pari", "Dispari", "Dispari", "Dispari"]}));
+        host.queue_answer(json!({"selected": [], "dontKnow": false, "assignments": ["Pari", "Pari", "Pari", "Pari", "Pari", "Pari"]}));
+        host.queue_answer(json!({"selected": [], "dontKnow": false, "assignments": ["Pari", "Pari", "Dispari", "Pari", "Pari", "Pari"]}));
+
+        let r1 = host.call(&TOOL, input.clone()).await;
+        let r2 = host.call(&TOOL, input.clone()).await;
+        let r3 = host.call(&TOOL, input).await;
+
+        assert!(!r1.is_error && !r2.is_error && !r3.is_error);
+        let v2: Value = serde_json::from_str(&r2.text).expect("JSON");
+        assert_eq!(v2["right"], json!(3));
+        assert_eq!(v2["total"], json!(6));
+        assert_eq!(v2["solution"].as_array().expect("solution").len(), 6);
+
+        let outcomes: Vec<String> = host
+            .progress()
+            .iter()
+            .map(|p| p["outcome"].as_str().expect("outcome").to_string())
+            .collect();
+        assert_eq!(outcomes, vec!["correct", "partial", "wrong"]);
+    }
+
+    #[tokio::test]
+    async fn a_fill_in_answer_returns_the_blanks_and_waits_for_a_grade() {
+        let host = FakeHost::new(config());
+        host.queue_answer(json!({
+            "selected": [],
+            "dontKnow": false,
+            "confidence": 70,
+            "blanks": ["sparge", "frequenza"],
+        }));
+        let out = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "fill-in",
+                    "question": "Completa",
+                    "text": "La luce si ___ per la ___.",
+                    "blanks": ["diffonde", "lunghezza d'onda"],
+                    "explanation": "e",
+                }),
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(
+            out.text,
+            r#"{"type":"fill-in","blanks":["sparge","frequenza"],"confidence":70,"awaitingGrade":true,"next":"Grade it now: call grade_answer with outcome (correct | partial | wrong) and a one-paragraph Italian diagnosis."}"#
+        );
+        assert!(host.progress().is_empty());
+        assert!(host.ungraded_quiz().is_some());
+        assert_eq!(host.requests()[0]["displayOrder"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn more_than_eight_items_are_rejected() {
+        let steps_9: Vec<String> = (1..=9).map(|i| format!("s{i}")).collect();
+        let steps_8: Vec<String> = (1..=8).map(|i| format!("s{i}")).collect();
+        assert_eq!(
+            (TOOL.validate)(&json!({
+                "kind": "probe",
+                "type": "ordering",
+                "question": "Q?",
+                "explanation": "e",
+                "steps": steps_9,
+            })),
+            Err(vec!["steps: Too big: expected array to have <=8 items".to_string()])
+        );
+        assert!(
+            (TOOL.validate)(&json!({
+                "kind": "probe",
+                "type": "ordering",
+                "question": "Q?",
+                "explanation": "e",
+                "steps": steps_8,
+            }))
+            .is_ok()
+        );
+        let cases_9: Vec<Value> = (1..=9).map(|i| json!({"text": format!("c{i}"), "category": "A"})).collect();
+        assert_eq!(
+            (TOOL.validate)(&json!({
+                "kind": "probe",
+                "type": "classification",
+                "question": "Q?",
+                "explanation": "e",
+                "categories": ["A", "B"],
+                "cases": cases_9,
+            })),
+            Err(vec!["cases: Too big: expected array to have <=8 items".to_string()])
+        );
+        let blanks_9: Vec<String> = (1..=9).map(|i| format!("b{i}")).collect();
+        let text_9 = vec!["___"; 9].join(" ");
+        assert_eq!(
+            (TOOL.validate)(&json!({
+                "kind": "probe",
+                "type": "fill-in",
+                "question": "Q?",
+                "explanation": "e",
+                "text": text_9,
+                "blanks": blanks_9,
+            })),
+            Err(vec!["blanks: Too big: expected array to have <=8 items".to_string()])
+        );
+
+        let host = FakeHost::new(config());
+        let out = host
+            .call(
+                &TOOL,
+                json!({
+                    "kind": "probe",
+                    "type": "ordering",
+                    "question": "Q?",
+                    "explanation": "e",
+                    "steps": steps_9,
+                }),
+            )
+            .await;
+        assert!(out.is_error);
+        assert!(out.text.starts_with("Invalid input: steps: Too big"), "{}", out.text);
+        assert!(host.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn structured_types_validate_their_fields() {
+        let host = FakeHost::new(config());
+        for bad in [
+            json!({
+                "kind": "probe",
+                "type": "ordering",
+                "question": "Q?",
+                "explanation": "e",
+                "steps": ["a", "b"],
+                "options": [{"label": "A"}, {"label": "B"}],
+                "correctAnswer": "A",
+            }),
+            json!({
+                "kind": "probe",
+                "type": "ordering",
+                "question": "Q?",
+                "explanation": "e",
+            }),
+            json!({
+                "kind": "probe",
+                "type": "ordering",
+                "question": "Q?",
+                "explanation": "e",
+                "steps": ["a", "a"],
+            }),
+            with(quiz_in(), json!({"steps": ["a", "b"]})),
+            json!({
+                "kind": "probe",
+                "type": "fill-in",
+                "question": "Q?",
+                "explanation": "e",
+                "text": "one ___ here",
+                "blanks": ["a", "b"],
+            }),
+            json!({
+                "kind": "probe",
+                "type": "classification",
+                "question": "Q?",
+                "explanation": "e",
+                "categories": ["A", "B"],
+                "cases": [
+                    {"text": "x", "category": "A"},
+                    {"text": "y", "category": "C"},
+                ],
+            }),
+        ] {
+            let out = host.call(&TOOL, bad.clone()).await;
+            assert!(out.is_error, "{}", serde_json::to_string(&bad).unwrap());
+        }
+        assert!(host.requests().is_empty());
+
+        assert_eq!(
+            (TOOL.validate)(&json!({
+                "kind": "probe",
+                "type": "classification",
+                "question": "Q?",
+                "explanation": "e",
+                "categories": ["A", "B", "C", "D", "E"],
+                "cases": [
+                    {"text": "x", "category": "A"},
+                    {"text": "y", "category": "B"},
+                ],
+            })),
+            Err(vec!["categories: Too big: expected array to have <=4 items".to_string()])
         );
     }
 }
