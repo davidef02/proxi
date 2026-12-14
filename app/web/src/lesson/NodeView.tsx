@@ -112,14 +112,19 @@ function Visual({ v }: { v: NonNullable<CognitiveNodePayload["visuals"]>[number]
   ) : null;
 }
 
+const BLANK = /_{3,}/g;
+
 /** The check quiz mirrored in the artifact; only the reader shows it (in chat the quiz is asked live in the dock). */
 function QuizMirror({ q }: { q: NonNullable<CognitiveNodePayload["quiz"]> }) {
+  const type = q.type ?? "mcq";
+  let n = 0;
+  let m = 0;
   return (
     <details className="node-quiz mt-5 rounded-md border border-hairline px-3 py-2">
       <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Domanda di verifica</summary>
       <div className="mt-2">
         <Markdown text={q.question} className="sm font-medium" />
-        {q.options && (
+        {type === "mcq" && q.options && (
           <ol className="mt-1 list-[upper-alpha] pl-6 font-prose text-[15px]">
             {q.options.map((o, i) => (
               <li key={i}>
@@ -128,9 +133,38 @@ function QuizMirror({ q }: { q: NonNullable<CognitiveNodePayload["quiz"]> }) {
             ))}
           </ol>
         )}
+        {type === "ordering" && q.steps && (
+          <>
+            <p className="mt-1 text-xs text-muted-foreground">Metti i passaggi in ordine:</p>
+            <ul className="node-quiz-items mt-1 list-disc pl-6 font-prose text-[15px]">
+              {[...q.steps].sort((a, b) => a.localeCompare(b, "it")).map((s, i) => (
+                <li key={i}>
+                  <Markdown text={s} className="sm" />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {type === "fill-in" && q.text && (
+          <Markdown text={q.text.replace(BLANK, () => `⟨${++n}⟩`)} className="sm" />
+        )}
         <details className="mt-2">
           <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Mostra la risposta</summary>
           <div className="mt-1">
+            {type === "ordering" && q.steps && (
+              <ol className="node-quiz-solution list-decimal pl-6 font-prose text-[15px]">
+                {q.steps.map((s, i) => (
+                  <li key={i}>
+                    <Markdown text={s} className="sm" />
+                  </li>
+                ))}
+              </ol>
+            )}
+            {type === "fill-in" && q.text && (
+              <div className="node-quiz-solution">
+                <Markdown text={q.text.replace(BLANK, () => `**${q.blanks?.[m++]?.[0] ?? "…"}**`)} className="sm" />
+              </div>
+            )}
             {q.correctAnswer && <Markdown text={`**${q.correctAnswer}**`} className="sm" />}
             <Markdown text={q.explanation} className="sm text-muted-foreground" />
           </div>

@@ -254,6 +254,36 @@
                   "misconception"
                 ]
               }
+            },
+            "type": {
+              "description": "Absent or \"mcq\": multiple choice (options). \"ordering\": steps in their correct order, shown shuffled. \"fill-in\": text with ___ for each blank, and blanks.",
+              "type": "string",
+              "enum": [
+                "mcq",
+                "ordering",
+                "fill-in"
+              ]
+            },
+            "steps": {
+              "description": "ordering only: at least 2 steps, in their correct order.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "text": {
+              "description": "fill-in only: the sentence, with ___ (three or more underscores) for each blank.",
+              "type": "string"
+            },
+            "blanks": {
+              "description": "fill-in only: per blank, in order, the accepted answers (case, accents and extra spaces are ignored).",
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
             }
           },
           "required": [

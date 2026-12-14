@@ -558,6 +558,32 @@ fn parse_quiz(value: &Value, path: &str, issues: &mut Issues) -> Value {
             .map(|(i, item)| parse_misconception(item, &format!("{path}.{i}"), issues))
             .collect()
     });
+    let quiz_type = match object.get("type") {
+        None => None,
+        Some(Value::String(s)) if matches!(s.as_str(), "mcq" | "ordering" | "fill-in") => {
+            Some(s.clone())
+        }
+        _ => {
+            issues.abort(
+                &format!("{path}.type"),
+                "Invalid option: expected one of \"mcq\"|\"ordering\"|\"fill-in\"",
+            );
+            None
+        }
+    };
+    let steps = object
+        .get("steps")
+        .map(|v| string_array(v, &format!("{path}.steps"), issues));
+    let fill_text = optional_string(object.get("text"), &format!("{path}.text"), issues);
+    let blanks: Option<Vec<Vec<Value>>> = object.get("blanks").map(|value| {
+        let path = format!("{path}.blanks");
+        expect_array(Some(value), &path, issues)
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+            .map(|(i, item)| string_array(item, &format!("{path}.{i}"), issues))
+            .collect()
+    });
 
     if let Some(question) = question {
         out.insert("question".to_string(), Value::String(question));
@@ -583,11 +609,116 @@ fn parse_quiz(value: &Value, path: &str, issues: &mut Issues) -> Value {
             Value::Array(misconceptions.clone()),
         );
     }
+    if let Some(quiz_type) = &quiz_type {
+        out.insert("type".to_string(), Value::String(quiz_type.clone()));
+    }
+    if let Some(steps) = &steps {
+        out.insert("steps".to_string(), Value::Array(steps.clone()));
+    }
+    if let Some(fill_text) = &fill_text {
+        out.insert("text".to_string(), Value::String(fill_text.clone()));
+    }
+    if let Some(blanks) = &blanks {
+        out.insert(
+            "blanks".to_string(),
+            Value::Array(blanks.iter().cloned().map(Value::Array).collect()),
+        );
+    }
 
+    let has_options = object.contains_key("options");
     if !issues.aborted {
-        quiz_refine(&options, correct_index, &correct_answer, &misconceptions, path, issues);
+        match quiz_type.as_deref() {
+            Some("ordering") => ordering_refine(&steps, has_options, path, issues),
+            Some("fill-in") => fill_in_refine(&fill_text, &blanks, has_options, path, issues),
+            _ => quiz_refine(
+                &options,
+                correct_index,
+                &correct_answer,
+                &misconceptions,
+                path,
+                issues,
+            ),
+        }
     }
     Value::Object(out)
+}
+
+fn ordering_refine(
+    steps: &Option<Vec<Value>>,
+    has_options: bool,
+    path: &str,
+    issues: &mut Issues,
+) {
+    if has_options {
+        issues.push(
+            &format!("{path}.options"),
+            "only for multiple choice: drop options from an ordering or fill-in quiz",
+        );
+    }
+    match steps {
+        Some(steps) if steps.len() >= 2 => {
+            for (i, step) in steps.iter().enumerate() {
+                if js::js_trim(text(Some(step))).is_empty() {
+                    issues.push(&format!("{path}.steps.{i}"), "must not be blank");
+                }
+            }
+        }
+        _ => {
+            issues.push(
+                &format!("{path}.steps"),
+                "an ordering quiz needs at least 2 steps, in their correct order",
+            );
+        }
+    }
+}
+
+fn fill_in_refine(
+    fill_text: &Option<String>,
+    blanks: &Option<Vec<Vec<Value>>>,
+    has_options: bool,
+    path: &str,
+    issues: &mut Issues,
+) {
+    if has_options {
+        issues.push(
+            &format!("{path}.options"),
+            "only for multiple choice: drop options from an ordering or fill-in quiz",
+        );
+    }
+    let markers = fill_text
+        .as_deref()
+        .map(|t| crate::lesson::fill_in::split_blanks(t).len() - 1)
+        .unwrap_or(0);
+    if markers == 0 {
+        issues.push(
+            &format!("{path}.text"),
+            "a fill-in quiz needs text with ___ for each blank",
+        );
+        return;
+    }
+    let lists = blanks.as_ref().map(Vec::len).unwrap_or(0);
+    if lists != markers {
+        issues.push(
+            &format!("{path}.blanks"),
+            format!("{markers} blanks (___) in text but {lists} answer lists: give one list per blank"),
+        );
+    }
+    if let Some(blanks) = blanks {
+        for (i, list) in blanks.iter().enumerate() {
+            if list.is_empty() {
+                issues.push(
+                    &format!("{path}.blanks.{i}"),
+                    "needs at least one accepted answer",
+                );
+            } else {
+                for (j, answer) in list.iter().enumerate() {
+                    if js::js_trim(text(Some(answer))).is_empty() {
+                        issues.push(&format!("{path}.blanks.{i}.{j}"), "must not be blank");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The `quizCheckpoint` superRefine: the options define the valid range of every 1-based index.
@@ -867,6 +998,13 @@ pub fn validate(input: &Value) -> Result<Value, Vec<String>> {
     );
     out.insert("node".to_string(), node);
     Ok(Value::Object(out))
+}
+
+/// The write_node quiz checks alone, for `proxi lesson append`: same issues, same `node.quiz` paths.
+pub fn validate_quiz(quiz: &Value) -> Result<Value, Vec<String>> {
+    let mut issues = Issues::default();
+    let out = parse_quiz(quiz, "node.quiz", &mut issues);
+    if issues.out.is_empty() { Ok(out) } else { Err(issues.out) }
 }
 
 /// The `writeNodeSchema` superRefine: derived content, and the active-HTML sweep over prose fields.
@@ -2068,6 +2206,125 @@ mod tests {
         assert_eq!(
             err,
             ["node.tier: Invalid option: expected one of \"unconditional-truth\"|\"axiom\"|\"derivation\""]
+        );
+    }
+
+    #[tokio::test]
+    async fn accepts_ordering_and_fill_in_quizzes() {
+        let host = FakeHost::with_lesson(teach(), DAG);
+        let ordering_quiz = json!({
+            "question": "In che ordine?",
+            "type": "ordering",
+            "steps": ["uno", "due", "tre"],
+            "explanation": "e",
+        });
+        let out = host
+            .call(&TOOL, node_in(json!({"quiz": ordering_quiz})))
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        let stored_ord = &island(&host)["nodes"][0]["quiz"];
+        assert_eq!(stored_ord["type"], json!("ordering"));
+        assert_eq!(stored_ord["steps"], json!(["uno", "due", "tre"]));
+
+        let fill_quiz = json!({
+            "question": "Completa",
+            "type": "fill-in",
+            "text": "Una ___ associa un ___.",
+            "blanks": [["funzione"], ["valore", "output"]],
+            "explanation": "e",
+        });
+        let out = host
+            .call(
+                &TOOL,
+                node_in(json!({"nodeId": "seconda-cosa", "quiz": fill_quiz})),
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        let stored_fill = &island(&host)["nodes"][1]["quiz"];
+        assert_eq!(stored_fill["type"], json!("fill-in"));
+        assert_eq!(stored_fill["text"], json!("Una ___ associa un ___."));
+        assert_eq!(
+            stored_fill["blanks"],
+            json!([["funzione"], ["valore", "output"]])
+        );
+    }
+
+    fn malformed_quiz_cases() -> Vec<(Value, Vec<&'static str>)> {
+        vec![
+            (
+                json!({"question": "Q", "type": "ordering", "steps": ["solo"], "explanation": "e"}),
+                vec!["node.quiz.steps: an ordering quiz needs at least 2 steps, in their correct order"],
+            ),
+            (
+                json!({"question": "Q", "type": "ordering", "explanation": "e"}),
+                vec!["node.quiz.steps: an ordering quiz needs at least 2 steps, in their correct order"],
+            ),
+            (
+                json!({"question": "Q", "type": "ordering", "steps": ["a", "  "], "explanation": "e"}),
+                vec!["node.quiz.steps.1: must not be blank"],
+            ),
+            (
+                json!({"question": "Q", "type": "ordering", "options": ["a", "b"], "steps": ["a", "b"], "explanation": "e"}),
+                vec!["node.quiz.options: only for multiple choice: drop options from an ordering or fill-in quiz"],
+            ),
+            (
+                json!({"question": "Q", "type": "fill-in", "text": "La ___ e il ___", "blanks": [["x"]], "explanation": "e"}),
+                vec!["node.quiz.blanks: 2 blanks (___) in text but 1 answer lists: give one list per blank"],
+            ),
+            (
+                json!({"question": "Q", "type": "fill-in", "text": "niente", "blanks": [["x"]], "explanation": "e"}),
+                vec!["node.quiz.text: a fill-in quiz needs text with ___ for each blank"],
+            ),
+            (
+                json!({"question": "Q", "type": "fill-in", "text": "La ___", "blanks": [[]], "explanation": "e"}),
+                vec!["node.quiz.blanks.0: needs at least one accepted answer"],
+            ),
+            (
+                json!({"question": "Q", "type": "fill-in", "text": "La ___", "blanks": [[" "]], "explanation": "e"}),
+                vec!["node.quiz.blanks.0.0: must not be blank"],
+            ),
+            (
+                json!({"question": "Q", "type": "drag", "explanation": "e"}),
+                vec!["node.quiz.type: Invalid option: expected one of \"mcq\"|\"ordering\"|\"fill-in\""],
+            ),
+        ]
+    }
+
+    #[test]
+    fn rejects_malformed_ordering_and_fill_in_quizzes() {
+        for (q, expected) in malformed_quiz_cases() {
+            let err = validate(&node_in(json!({"quiz": q}))).expect_err("should reject malformed quiz");
+            assert_eq!(err, expected, "quiz: {q}");
+        }
+    }
+
+    #[test]
+    fn validate_quiz_reports_the_write_node_issues() {
+        for (q, _) in malformed_quiz_cases() {
+            assert_eq!(
+                validate_quiz(&q).unwrap_err(),
+                validate(&node_in(json!({"quiz": q}))).unwrap_err(),
+                "quiz: {q}"
+            );
+        }
+        let valid_ord = json!({"question": "In che ordine?", "type": "ordering", "steps": ["uno", "due", "tre"], "explanation": "e"});
+        let valid_fill = json!({"question": "Completa", "type": "fill-in", "text": "Una ___ associa un ___.", "blanks": [["funzione"], ["valore", "output"]], "explanation": "e"});
+        assert!(validate_quiz(&valid_ord).is_ok());
+        assert!(validate_quiz(&valid_fill).is_ok());
+    }
+
+    #[test]
+    fn an_untyped_quiz_validates_as_before() {
+        assert_eq!(
+            serde_json::to_string(&validate(&with_quiz(json!({}))).unwrap()["node"]["quiz"])
+                .expect("serialize"),
+            r#"{"question":"Q","options":["a","b"],"correctAnswer":"b","correctIndex":2,"explanation":"e"}"#
+        );
+        let err = validate(&with_quiz(json!({"type": "mcq", "correctAnswer": null})))
+            .expect_err("missing correctAnswer");
+        assert_eq!(
+            err,
+            ["node.quiz.correctAnswer: required when options are given: the text of the correct option"]
         );
     }
 }

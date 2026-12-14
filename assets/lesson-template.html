@@ -651,6 +651,159 @@
       font-size: 0.925rem;
     }
 
+    .quiz-order-list {
+      list-style: none;
+      padding: 0;
+      margin: 1rem 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .quiz-order-item {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.6rem 0.9rem;
+      background: var(--bg-surface);
+      border: 1.5px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-ui);
+      color: var(--text-primary);
+    }
+
+    .quiz-order-text {
+      flex: 1;
+    }
+
+    .quiz-order-controls {
+      display: inline-flex;
+      gap: 0.25rem;
+    }
+
+    .quiz-order-up, .quiz-order-down {
+      min-width: 2.25rem;
+      min-height: 2.25rem;
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface-elevated);
+      color: var(--text-primary);
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .quiz-order-up:disabled, .quiz-order-down:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    .quiz-order-item.is-placed {
+      border-color: var(--quiz-ok);
+    }
+
+    .quiz-order-item.is-misplaced {
+      border-color: var(--quiz-err);
+    }
+
+    .quiz-order-item.is-placed .quiz-order-status {
+      color: var(--quiz-ok);
+    }
+
+    .quiz-order-item.is-misplaced .quiz-order-status {
+      color: var(--quiz-err);
+      font-weight: 600;
+    }
+
+    .quiz-fill-text {
+      color: var(--text-primary);
+      line-height: 2.2;
+      font-family: var(--font-ui);
+    }
+
+    .quiz-blank {
+      min-width: 8ch;
+      padding: 0.2rem 0.5rem;
+      font: inherit;
+      color: var(--text-primary);
+      background: var(--bg-surface);
+      border: 1.5px solid var(--border-default);
+      border-radius: var(--radius-sm);
+    }
+
+    .quiz-blank.is-blank-ok {
+      border-color: var(--quiz-ok);
+    }
+
+    .quiz-blank.is-blank-wrong {
+      border-color: var(--quiz-err);
+      color: var(--quiz-err);
+    }
+
+    .quiz-check-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+    }
+
+    .quiz-check-btn, .quiz-solution-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.45rem 0.9rem;
+      font-family: var(--font-ui);
+      font-size: 0.825rem;
+      font-weight: 600;
+      border-radius: 9999px;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm);
+      transition: var(--transition-smooth);
+    }
+
+    .quiz-check-btn {
+      color: var(--step-quiz-text);
+      background: var(--step-quiz-bg);
+      border: 1px solid var(--step-quiz-border);
+    }
+
+    .quiz-solution-btn {
+      color: var(--text-secondary);
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-default);
+    }
+
+    .quiz-check-btn:disabled, .quiz-solution-btn:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    .quiz-order-up:focus-visible,
+    .quiz-order-down:focus-visible,
+    .quiz-blank:focus-visible,
+    .quiz-check-btn:focus-visible,
+    .quiz-solution-btn:focus-visible {
+      outline: 2px solid var(--step-quiz-border);
+      outline-offset: 2px;
+    }
+
+    .quiz-solution {
+      margin-top: 0.75rem;
+      padding: 0.75rem 1rem;
+      background: var(--bg-surface);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+    }
+
+    .quiz-solution[hidden] {
+      display: none;
+    }
+
+    .quiz-feedback-banner.is-partial-banner {
+      background-color: var(--step-quiz-bg);
+      border-left: 4px solid var(--step-quiz-border);
+      color: var(--step-quiz-text);
+    }
+
     .step-capture {
       display: flex;
       align-items: center;
@@ -921,9 +1074,194 @@
         });
       }
 
+      // proxi-quiz-types: ordering fill-in
       // Interactive Quizzes Controller
+      function normalizeAnswer(s) {
+        return String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+      }
+
+      function showQuizResult(quizEl, result, title, detail) {
+        const feedback = quizEl.querySelector(".quiz-feedback-banner");
+        const feedbackTitle = quizEl.querySelector(".quiz-feedback-title");
+        const feedbackDetail = quizEl.querySelector(".quiz-feedback-detail");
+        const actionBar = quizEl.querySelector(".quiz-action-bar");
+        const revealDetails = quizEl.querySelector(".quiz-reveal");
+        const cls = result === "corretta"
+          ? "is-correct-banner"
+          : result === "parziale"
+            ? "is-partial-banner"
+            : "is-wrong-banner";
+        if (feedback) {
+          feedback.className = "quiz-feedback-banner " + cls;
+          feedback.setAttribute("data-result", result);
+          feedback.style.display = "block";
+        }
+        if (feedbackTitle) feedbackTitle.textContent = title;
+        if (feedbackDetail) feedbackDetail.textContent = detail;
+        if (actionBar) actionBar.style.display = "flex";
+        if (result === "corretta" && revealDetails) revealDetails.open = true;
+      }
+
+      function hideQuizResult(quizEl) {
+        const feedback = quizEl.querySelector(".quiz-feedback-banner");
+        const actionBar = quizEl.querySelector(".quiz-action-bar");
+        if (feedback) {
+          feedback.style.display = "none";
+          feedback.removeAttribute("data-result");
+        }
+        if (actionBar) actionBar.style.display = "none";
+      }
+
+      function initOrderingQuiz(quizEl) {
+        const list = quizEl.querySelector(".quiz-order-list");
+        const checkBtn = quizEl.querySelector(".quiz-check-btn");
+        const retryBtn = quizEl.querySelector(".quiz-retry-btn");
+        if (!list) return;
+
+        function updateBounds() {
+          const items = Array.from(list.children);
+          const locked = quizEl.dataset.answered === "true";
+          items.forEach(function(item, idx) {
+            const up = item.querySelector(".quiz-order-up");
+            const down = item.querySelector(".quiz-order-down");
+            if (up) up.disabled = locked || idx === 0;
+            if (down) down.disabled = locked || idx === items.length - 1;
+          });
+        }
+
+        list.addEventListener("click", function(e) {
+          if (quizEl.dataset.answered === "true") return;
+          const btn = e.target.closest(".quiz-order-up, .quiz-order-down");
+          if (!btn) return;
+          const item = btn.closest(".quiz-order-item");
+          if (!item || item.parentElement !== list) return;
+          if (btn.classList.contains("quiz-order-up")) {
+            const prev = item.previousElementSibling;
+            if (prev) list.insertBefore(item, prev);
+          } else {
+            const next = item.nextElementSibling;
+            if (next) list.insertBefore(next, item);
+          }
+          updateBounds();
+          btn.focus();
+        });
+
+        if (checkBtn) {
+          checkBtn.addEventListener("click", function() {
+            if (quizEl.dataset.answered === "true") return;
+            const items = Array.from(list.children);
+            let right = 0;
+            items.forEach(function(item, index) {
+              const ok = Number(item.dataset.step) === index;
+              item.classList.remove("is-placed", "is-misplaced");
+              item.classList.add(ok ? "is-placed" : "is-misplaced");
+              const status = item.querySelector(".quiz-order-status");
+              if (status) status.textContent = ok ? "✓" : "✗ fuori posto";
+              if (ok) right++;
+            });
+            const n = items.length;
+            if (right === n) {
+              showQuizResult(quizEl, "corretta", "✓ Risposta corretta", "Tutti i passaggi sono nell'ordine giusto.");
+            } else if (2 * right >= n) {
+              showQuizResult(quizEl, "parziale", "◐ Risposta parziale", right + " passaggi su " + n + " al posto giusto: quelli segnati sono fuori posto.");
+            } else {
+              showQuizResult(quizEl, "sbagliata", "✗ Risposta sbagliata", right + " passaggi su " + n + " al posto giusto.");
+            }
+            quizEl.dataset.answered = "true";
+            checkBtn.disabled = true;
+            updateBounds();
+          });
+        }
+
+        if (retryBtn) {
+          retryBtn.addEventListener("click", function() {
+            delete quizEl.dataset.answered;
+            Array.from(list.children).forEach(function(item) {
+              item.classList.remove("is-placed", "is-misplaced");
+              const status = item.querySelector(".quiz-order-status");
+              if (status) status.textContent = "";
+            });
+            hideQuizResult(quizEl);
+            if (checkBtn) checkBtn.disabled = false;
+            updateBounds();
+          });
+        }
+
+        updateBounds();
+      }
+
+      function initFillInQuiz(quizEl) {
+        const inputs = Array.from(quizEl.querySelectorAll(".quiz-blank"));
+        const checkBtn = quizEl.querySelector(".quiz-check-btn");
+        const solutionBtn = quizEl.querySelector(".quiz-solution-btn");
+        const solutionBox = quizEl.querySelector(".quiz-solution");
+        const retryBtn = quizEl.querySelector(".quiz-retry-btn");
+
+        inputs.forEach(function(input) {
+          input.addEventListener("keydown", function(e) {
+            if (e.key === "Enter" && checkBtn && !checkBtn.disabled) {
+              e.preventDefault();
+              checkBtn.click();
+            }
+          });
+        });
+
+        if (checkBtn) {
+          checkBtn.addEventListener("click", function() {
+            if (quizEl.dataset.answered === "true") return;
+            let okCount = 0;
+            inputs.forEach(function(input) {
+              const answers = JSON.parse(input.dataset.answers || "[]");
+              const val = normalizeAnswer(input.value);
+              const ok = answers.some(function(a) { return normalizeAnswer(a) === val; });
+              input.classList.remove("is-blank-ok", "is-blank-wrong");
+              if (ok) {
+                input.classList.add("is-blank-ok");
+                input.removeAttribute("aria-invalid");
+                okCount++;
+              } else {
+                input.classList.add("is-blank-wrong");
+                input.setAttribute("aria-invalid", "true");
+              }
+              input.readOnly = true;
+            });
+            const n = inputs.length;
+            if (okCount === n) {
+              showQuizResult(quizEl, "corretta", "✓ Risposta corretta", "Tutti gli spazi sono giusti.");
+            } else {
+              showQuizResult(quizEl, "sbagliata", "✗ Risposta sbagliata", okCount + " spazi su " + n + " giusti: correggi quelli segnati.");
+            }
+            quizEl.dataset.answered = "true";
+            checkBtn.disabled = true;
+          });
+        }
+
+        if (solutionBtn) {
+          solutionBtn.addEventListener("click", function() {
+            if (solutionBox) solutionBox.removeAttribute("hidden");
+            solutionBtn.disabled = true;
+          });
+        }
+
+        if (retryBtn) {
+          retryBtn.addEventListener("click", function() {
+            delete quizEl.dataset.answered;
+            inputs.forEach(function(input) {
+              input.classList.remove("is-blank-ok", "is-blank-wrong");
+              input.removeAttribute("aria-invalid");
+              input.readOnly = false;
+            });
+            hideQuizResult(quizEl);
+            if (checkBtn) checkBtn.disabled = false;
+          });
+        }
+      }
+
       function initInteractiveQuizzes() {
         document.querySelectorAll(".step-quiz").forEach(function(quizEl) {
+          const quizType = quizEl.getAttribute("data-quiz-type");
+          if (quizType === "ordering") { initOrderingQuiz(quizEl); return; }
+          if (quizType === "fill-in") { initFillInQuiz(quizEl); return; }
           const buttons = quizEl.querySelectorAll(".quiz-option-btn");
           const feedback = quizEl.querySelector(".quiz-feedback-banner");
           const feedbackTitle = quizEl.querySelector(".quiz-feedback-title");
