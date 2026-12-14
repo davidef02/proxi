@@ -32,9 +32,46 @@ function Blockquote({ children, node: _node, ...rest }: ComponentProps<"blockquo
 }
 
 const components = { blockquote: Blockquote };
+const inlineComponents = { ...components, p: ({ children }: ComponentProps<"p">) => <>{children}</> };
 
-export function Markdown({ text, streaming = false, className = "" }: { text: string; streaming?: boolean; className?: string }) {
+export function Markdown({
+  text,
+  streaming = false,
+  inline = false,
+  className = "",
+}: {
+  text: string;
+  streaming?: boolean;
+  inline?: boolean;
+  className?: string;
+}) {
   const appearance = useAppearance();
+  if (inline) {
+    if (!text) return null;
+    const trimmed = text.trim();
+    if (!trimmed) return <>{text}</>;
+    const lead = /^\s/.test(text) ? " " : "";
+    const trail = /\s$/.test(text) ? " " : "";
+    return (
+      <>
+        {lead}
+        <span className={`prose-lh ${className}`}>
+          <Streamdown
+            mode={streaming ? "streaming" : "static"}
+            parseIncompleteMarkdown={streaming}
+            isAnimating={streaming}
+            plugins={plugins}
+            components={inlineComponents}
+            mermaid={{ config: mermaidConfig(appearance) }}
+            remend={remend}
+          >
+            {trimmed}
+          </Streamdown>
+        </span>
+        {trail}
+      </>
+    );
+  }
   return (
     <div className={`prose-lh ${className}`}>
       <Streamdown

@@ -50,7 +50,7 @@ export function QuizCard({ item }: { item: QuizItem }) {
                 <p className="whitespace-pre-wrap font-prose text-sm">
                   {splitBlanks(input.text ?? "").map((seg, i, arr) => (
                     <Fragment key={i}>
-                      {seg}
+                      {seg && <Markdown text={seg} inline className="sm" />}
                       {i < arr.length - 1 && (
                         <span data-testid="quiz-blank" className="rounded bg-accent px-1 font-medium">
                           {result.blanks![i] ?? ""}

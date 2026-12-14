@@ -175,7 +175,7 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
   useDockKeys((e) => {
     if ((e.ctrlKey || e.metaKey) && (e.key === "d" || e.key === "D")) {
       e.preventDefault();
-      dictation.toggle();
+      if (!revealed || mode !== "fill-in") dictation.toggle();
       return;
     }
     if (e.key === "Escape" && dictation.isRecording) {
@@ -332,7 +332,15 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
       ) : mode === "ordering" || mode === "classification" || mode === "fill-in" ? (
         <>
           {mode === "ordering" ? (
-            <OrderingInput steps={input.steps ?? []} order={order} disabled={busy} onChange={setOrder} />
+            <OrderingInput
+              steps={input.steps ?? []}
+              order={order}
+              disabled={busy}
+              onChange={(next) => {
+                setDontKnow(false);
+                setOrder(next);
+              }}
+            />
           ) : mode === "classification" ? (
             <ClassificationInput
               cases={input.cases ?? []}

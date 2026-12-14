@@ -104,7 +104,7 @@ export function FillInInput({
     <p className="mt-3 whitespace-pre-wrap font-prose text-[15px] leading-9">
       {segments.map((seg, i) => (
         <Fragment key={i}>
-          {seg}
+          {seg && <Markdown text={seg} inline className="sm" />}
           {i < segments.length - 1 && (
             <input
               type="text"

@@ -704,6 +704,35 @@ test("classification dock: one category per case, 1..N do nothing, the card mark
   await expect(page.getByText("4 su 6 nella categoria giusta")).toBeVisible();
 });
 
+test("ordering dock: moving a step clears Non lo so and submits the order", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "ordering",
+        question: "Metti in ordine.",
+        steps: ["Primo", "Secondo", "Terzo"],
+        explanation: "Ordine crescente.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  const dontKnowBtn = dock.getByRole("button", { name: "Non lo so" });
+  await dontKnowBtn.click();
+  await expect(dontKnowBtn).toHaveAttribute("aria-pressed", "true");
+
+  await dock.getByTestId("dock-step").nth(0).getByRole("button", { name: "Sposta giù" }).click();
+  await expect(dontKnowBtn).toHaveAttribute("aria-pressed", "false");
+
+  const answerReq = page.waitForRequest((req) => req.url().endsWith("/answer") && req.method() === "POST");
+  await dock.getByRole("button", { name: /Invia/ }).click();
+  const body = (await answerReq).postDataJSON() as { answer: { dontKnow: boolean; order?: number[] } };
+  expect(body.answer.dontKnow).toBe(false);
+  expect(body.answer.order).toHaveLength(3);
+  await expect(page.getByTestId("quiz-step")).toHaveCount(3);
+});
+
 test("fill-in dock: typed blanks go to the tutor, the grade lands", async ({ page }) => {
   await freshSession(page);
   await send(
@@ -713,12 +742,13 @@ test("fill-in dock: typed blanks go to the tutor, the grade lands", async ({ pag
         kind: "probe",
         type: "fill-in",
         question: "Completa la frase.",
-        text: "La luce blu si ___ di più perché ha ___ più corta.",
+        text: "Con $\\lambda$ piccolo, la luce blu si ___ di più perché ha ___ più corta.",
         blanks: ["diffonde", "lunghezza d'onda"],
         explanation: "Diffusione di Rayleigh.",
       }),
   );
   const dock = page.locator("[data-dock]");
+  await expect(dock.locator(".katex")).toHaveCount(1);
   await dock.getByLabel("Spazio 1").fill("diffonde");
   const second = dock.getByLabel("Spazio 2");
   await second.fill("lunghezza d'onda");
@@ -726,6 +756,7 @@ test("fill-in dock: typed blanks go to the tutor, the grade lands", async ({ pag
 
   await expect(page.getByText("In attesa di correzione")).toBeVisible();
   await expect(page.getByTestId("quiz-blank")).toHaveCount(2);
+  await expect(page.locator(".katex")).toHaveCount(1);
 
   await send(
     page,
@@ -734,6 +765,33 @@ test("fill-in dock: typed blanks go to the tutor, the grade lands", async ({ pag
   );
   await expect(page.getByText("Corretta", { exact: true })).toBeVisible();
   await expect(page.getByText("Entrambi gli spazi sono giusti.")).toBeVisible();
+});
+
+test("fill-in dock: Ctrl+D does not record or call transcribe", async ({ page }) => {
+  let transcribeCalls = 0;
+  await page.route("**/api/transcribe", (route) => {
+    transcribeCalls++;
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ text: "ignored" }) });
+  });
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "fill-in",
+        question: "Completa.",
+        text: "La luce si ___ nell'aria.",
+        blanks: ["diffonde"],
+        explanation: "Diffusione.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  await expect(dock.getByLabel("Spazio 1")).toBeVisible();
+  await page.keyboard.press("Control+d");
+  await expect(dock.getByRole("button", { name: "Ferma registrazione" })).toHaveCount(0);
+  await page.keyboard.press("Control+d");
+  expect(transcribeCalls).toBe(0);
 });
 
 test("multiple choice: pressing 1 still selects the first option", async ({ page }) => {
