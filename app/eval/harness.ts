@@ -145,19 +145,53 @@ export async function runScenario(
 
     const quizAnswer = (input: QuizInput): { answer: QuizAnswer; label: string } => {
       const targets = targetsOf(input.question);
-      const correct: QuizAnswer = {
-        selected: Array.isArray(input.correctAnswer) ? [...input.correctAnswer] : [input.correctAnswer],
-        dontKnow: false,
-        confidence: 90,
+      // Free and structured types have no options to pick: match each type's payload so the
+      // engine accepts it and the label never claims a graded "corretto" for free types.
+      const right = (confidence: number): { answer: QuizAnswer; label: string } => {
+        switch (input.type ?? "mcq") {
+          case "ordering":
+            return {
+              answer: { selected: [], dontKnow: false, confidence, order: (input.steps ?? []).map((_, i) => i) },
+              label: `ordine giusto (${confidence})`,
+            };
+          case "classification":
+            return {
+              answer: { selected: [], dontKnow: false, confidence, assignments: (input.cases ?? []).map((c) => c.category) },
+              label: `categorie giuste (${confidence})`,
+            };
+          case "fill-in":
+            return {
+              answer: { selected: [], dontKnow: false, confidence, blanks: [...(input.blanks ?? [])] },
+              label: `spazi attesi (${confidence})`,
+            };
+          case "short-answer":
+          case "explain":
+          case "find-error":
+            return {
+              answer: { selected: [], dontKnow: false, confidence, text: input.explanation },
+              label: `risposta modello (${confidence})`,
+            };
+          case "mcq": {
+            const correctSelected = Array.isArray(input.correctAnswer)
+              ? [...input.correctAnswer]
+              : input.correctAnswer !== undefined
+                ? [input.correctAnswer]
+                : [];
+            return {
+              answer: { selected: correctSelected, dontKnow: false, confidence },
+              label: `corretto (${confidence})`,
+            };
+          }
+        }
       };
       if (isPureVue(input.question) && targets.length > 0 && targets.every((c) => c.status === "solid" || c.status === "taught")) {
-        return { answer: correct, label: "corretto (90)" };
+        return right(90);
       }
-      if (targets.some((c) => c.status === "shaky")) return { answer: { ...correct, confidence: 20 }, label: "corretto (20)" };
+      if (targets.some((c) => c.status === "shaky")) return right(20);
       if (targets.some((c) => c.status === "missed")) return { answer: { selected: [], dontKnow: true }, label: "non lo so" };
       // Nuxt question, or nothing the fixture knows: bracket the edge on the first one, then stop guessing.
-      if (input.kind !== "probe") return { answer: { ...correct, confidence: 80 }, label: "corretto (80)" };
-      if (fallbackProbes++ === 0) return { answer: { ...correct, confidence: 80 }, label: "corretto (80)" };
+      if (input.kind !== "probe") return right(80);
+      if (fallbackProbes++ === 0) return right(80);
       return { answer: { selected: [], dontKnow: true }, label: "non lo so" };
     };
 
@@ -186,7 +220,7 @@ export async function runScenario(
           if (item.input.kind === "probe") {
             probes.push({
               question: item.input.question,
-              options: item.input.options.map((o) => o.label),
+              options: (item.input.options ?? []).map((o) => o.label),
               answer: label,
             });
             const where = targetsOf(item.input.question).map((c) => c.id).join(",") || "nuxt";

@@ -166,24 +166,55 @@ fn is_shaky(review: &Value) -> bool {
     floored || (lapses >= SHAKY_LAPSES && interval < MATURE_DAYS)
 }
 
-/// A JSON `null` counts as present: `correct !== undefined` is the graded marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Correct,
+    Partial,
+    Wrong,
+}
+
+/// The grade of a progress record: `dontKnow` is always wrong; then `outcome`
+/// ("correct" | "partial" | "wrong"); then the legacy `correct` flag. `None` = not graded.
+pub fn outcome_of(record: &Value) -> Option<Outcome> {
+    if js::truthy(record.get("dontKnow")) {
+        return Some(Outcome::Wrong);
+    }
+    match record.get("outcome").and_then(Value::as_str) {
+        Some("correct") => return Some(Outcome::Correct),
+        Some("partial") => return Some(Outcome::Partial),
+        Some("wrong") => return Some(Outcome::Wrong),
+        _ => {}
+    }
+    if record.get("correct").is_some() {
+        Some(if js::truthy(record.get("correct")) {
+            Outcome::Correct
+        } else {
+            Outcome::Wrong
+        })
+    } else {
+        None
+    }
+}
+
 fn is_graded(record: &Value) -> bool {
-    record.get("correct").is_some()
-        || matches!(record.get("dontKnow"), Some(Value::Bool(true)))
+    outcome_of(record).is_some()
 }
 
 fn graded_status(record: &Value) -> Status {
-    if !js::truthy(record.get("correct")) || js::truthy(record.get("dontKnow")) {
-        return Status::Missed;
-    }
-    let confidence = match record.get("confidence") {
-        None | Some(Value::Null) => 70.0,
-        value => js::to_number(value),
-    };
-    if confidence >= 50.0 {
-        Status::Solid
-    } else {
-        Status::Shaky
+    match outcome_of(record) {
+        Some(Outcome::Correct) => {
+            let confidence = match record.get("confidence") {
+                None | Some(Value::Null) => 70.0,
+                value => js::to_number(value),
+            };
+            if confidence >= 50.0 {
+                Status::Solid
+            } else {
+                Status::Shaky
+            }
+        }
+        Some(Outcome::Partial) => Status::Shaky,
+        _ => Status::Missed,
     }
 }
 
@@ -734,6 +765,57 @@ mod tests {
 
         let err = build_knowledge_map(&root).unwrap_err();
         assert_eq!(err, "courses/demo/lessons/0001-x.html: nodes non è un array");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn outcome_of_reads_outcome_then_legacy_correct() {
+        let cases = [
+            (json!({"outcome": "partial", "correct": false}), Some(Outcome::Partial)),
+            (json!({"outcome": "correct", "correct": true}), Some(Outcome::Correct)),
+            (json!({"outcome": "wrong"}), Some(Outcome::Wrong)),
+            (json!({"correct": true}), Some(Outcome::Correct)),
+            (json!({"correct": false}), Some(Outcome::Wrong)),
+            (json!({"outcome": "correct", "dontKnow": true}), Some(Outcome::Wrong)),
+            (json!({"outcome": "bogus", "correct": true}), Some(Outcome::Correct)),
+            (json!({}), None),
+        ];
+        for (record, expected) in cases {
+            assert_eq!(outcome_of(&record), expected, "{record}");
+        }
+    }
+
+    #[test]
+    fn outcome_partial_is_shaky_correct_follows_confidence() {
+        let root = make_repo("outcomes");
+        append_progress(
+            &root,
+            &rec(json!({"nodeRefs": ["alpha"], "outcome": "partial", "confidence": 90})),
+        );
+        append_progress(
+            &root,
+            &rec(json!({"nodeRefs": ["N2"], "outcome": "correct", "confidence": 90})),
+        );
+        append_progress(
+            &root,
+            &rec(json!({"nodeRefs": ["N3"], "outcome": "correct", "confidence": 20})),
+        );
+
+        let map = build_knowledge_map(&root).unwrap();
+        assert_eq!(node(&map, "alpha").status, Status::Shaky);
+        assert_eq!(field(node(&map, "alpha"), "attempts"), &json!(1));
+        assert_eq!(node(&map, "beta").status, Status::Solid);
+        assert_eq!(field(node(&map, "beta"), "attempts"), &json!(1));
+        assert_eq!(node(&map, "gamma").status, Status::Shaky);
+        assert_eq!(field(node(&map, "gamma"), "attempts"), &json!(1));
+
+        append_progress(
+            &root,
+            &rec(json!({"nodeRefs": ["alpha"], "outcome": "wrong", "at": "2026-01-02T00:00:00Z"})),
+        );
+        let map = build_knowledge_map(&root).unwrap();
+        assert_eq!(node(&map, "alpha").status, Status::Missed);
+        assert_eq!(field(node(&map, "alpha"), "attempts"), &json!(2));
         let _ = fs::remove_dir_all(&root);
     }
 }

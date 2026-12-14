@@ -62,6 +62,12 @@ describe("sessions with fake-claude", () => {
     return (await r.json()) as SessionState;
   };
   const idle = (id: string) => waitFor(async () => (await state(id)).status === "idle");
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
+  const waiting = (sid: string) =>
+    waitFor(async () => {
+      const s = await state(sid);
+      return s.status === "waiting" && s.pendingRequestId ? s : undefined;
+    });
   const texts = async (id: string) =>
     (await state(id)).items.filter((i): i is Extract<ChatItem, { kind: "teacher" }> => i.kind === "teacher");
   /** Every raw stdin line the fake engine saw. */
@@ -298,5 +304,349 @@ describe("sessions with fake-claude", () => {
     assert.equal((await post(`/api/sessions/${rid}/retry`)).status, 200);
     await waitFor(async () => (await state(rid)).status === "idle", 20000);
     assert.equal((await state(rid)).items.filter((i) => i.kind === "learner").length, learners, "retry adds no learner bubble");
+  });
+
+  it("free answer: an explain quiz returns the typed text, refuses quiz and finish until graded, then records the grade", async () => {
+    const res = await post("/api/sessions", { kind: "teach", course: "demo", model: "haiku", ankiOptIn: false, target: { mode: "planned", title: "Prima lezione" } });
+    assert.equal(res.status, 200);
+    const sid = ((await res.json()) as { id: string }).id;
+    await idle(sid);
+
+    assert.equal((await post(`/api/sessions/${sid}/message`, {
+      text: "FAKE:tool:quiz:" + b64({ kind: "probe", type: "explain", question: "Perché il cielo è blu?", explanation: "Diffusione di Rayleigh." }),
+    })).status, 200);
+    const w = await waiting(sid);
+    const pending = w.items.find((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz" && i.requestId === w.pendingRequestId);
+    assert.equal(pending?.input.type, "explain");
+
+    assert.equal((await post(`/api/sessions/${sid}/answer`, {
+      requestId: w.pendingRequestId,
+      kind: "quiz",
+      answer: { selected: [], dontKnow: false, confidence: 70, text: "Per la diffusione della luce" },
+    })).status, 200);
+    await idle(sid);
+
+    const t1 = await texts(sid);
+    assert.match(t1[t1.length - 1].text, /"awaitingGrade":true/);
+    assert.match(t1[t1.length - 1].text, /Per la diffusione della luce/);
+    const q1 = (await state(sid)).items.filter((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz");
+    assert.equal(q1.length, 1);
+    assert.equal(q1[0].result?.text, "Per la diffusione della luce");
+    assert.equal(q1[0].result?.outcome, undefined);
+
+    const mcq = { kind: "probe", question: "Quanto fa 1+1?", options: [{ label: "1" }, { label: "2" }], correctAnswer: "2", explanation: "Fa 2." };
+    assert.equal((await post(`/api/sessions/${sid}/message`, { text: "FAKE:tool:quiz:" + b64(mcq) })).status, 200);
+    await idle(sid);
+    const t2 = await texts(sid);
+    assert.match(t2[t2.length - 1].text, /grade_answer/);
+    assert.equal((await state(sid)).items.filter((i) => i.kind === "quiz").length, 1);
+
+    assert.equal((await post(`/api/sessions/${sid}/message`, {
+      text: "FAKE:tool:finish_lesson:" + b64({ recordTitle: "r", summary: "s", evidence: "e", implications: "i" }),
+    })).status, 200);
+    await idle(sid);
+    const t3 = await texts(sid);
+    assert.match(t3[t3.length - 1].text, /grade_answer/);
+
+    assert.equal((await post(`/api/sessions/${sid}/message`, {
+      text: "FAKE:tool:grade_answer:" + b64({ outcome: "partial", diagnosis: "Manca la lunghezza d'onda." }),
+    })).status, 200);
+    await idle(sid);
+
+    const q2 = (await state(sid)).items.find((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz");
+    assert.equal(q2?.result?.outcome, "partial");
+    assert.equal(q2?.result?.correct, false);
+    assert.equal(q2?.result?.diagnosis, "Manca la lunghezza d'onda.");
+
+    const lines = fs.readFileSync(path.join(root, "courses", "demo", "progress.jsonl"), "utf-8").trim().split("\n");
+    const last = JSON.parse(lines[lines.length - 1]) as { outcome?: string; diagnosis?: string };
+    assert.equal(last.outcome, "partial");
+    assert.equal(last.diagnosis, "Manca la lunghezza d'onda.");
+  });
+
+  it("short answer: a right choice after Mostra opzioni is partial with no grade_answer", async () => {
+    const res = await post("/api/sessions", { kind: "teach", course: "demo", model: "haiku", ankiOptIn: false, target: { mode: "planned", title: "Prima lezione" } });
+    assert.equal(res.status, 200);
+    const sid = ((await res.json()) as { id: string }).id;
+    await idle(sid);
+
+    assert.equal((await post(`/api/sessions/${sid}/message`, {
+      text: "FAKE:tool:quiz:" + b64({
+        kind: "probe",
+        type: "short-answer",
+        question: "Quanto fa 2+2?",
+        options: [{ label: "3" }, { label: "4" }],
+        correctAnswer: "4",
+        explanation: "Fa 4.",
+      }),
+    })).status, 200);
+    const w = await waiting(sid);
+
+    assert.equal((await post(`/api/sessions/${sid}/answer`, {
+      requestId: w.pendingRequestId,
+      kind: "quiz",
+      answer: { selected: ["4"], dontKnow: false, confidence: 60, revealedOptions: true },
+    })).status, 200);
+    await idle(sid);
+
+    const q = (await state(sid)).items.find((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz");
+    assert.equal(q?.result?.outcome, "partial");
+    assert.equal(q?.result?.correct, false);
+
+    const lines = fs.readFileSync(path.join(root, "courses", "demo", "progress.jsonl"), "utf-8").trim().split("\n");
+    const last = JSON.parse(lines[lines.length - 1]) as { outcome?: string };
+    assert.equal(last.outcome, "partial");
+
+    assert.equal((await post(`/api/sessions/${sid}/message`, {
+      text: "FAKE:tool:quiz:" + b64({ kind: "probe", question: "Quanto fa 1+1?", options: [{ label: "1" }, { label: "2" }], correctAnswer: "2", explanation: "Fa 2." }),
+    })).status, 200);
+    const w2 = await waiting(sid);
+    assert.equal((await post(`/api/sessions/${sid}/answer`, {
+      requestId: w2.pendingRequestId,
+      kind: "quiz",
+      answer: { selected: ["2"], dontKnow: false, confidence: 80 },
+    })).status, 200);
+    await idle(sid);
+  });
+
+  const lastLedger = () =>
+    JSON.parse(fs.readFileSync(path.join(root, "courses", "demo", "progress.jsonl"), "utf-8").trim().split("\n").at(-1)!) as {
+      outcome?: string;
+      type?: string;
+      diagnosis?: string;
+    };
+
+  it("ordering: 5/5 correct, 3/5 partial, 2/5 wrong in the ledger; a malformed order is refused", async () => {
+    const res = await post("/api/sessions", { kind: "teach", course: "demo", model: "haiku", ankiOptIn: false, target: { mode: "planned", title: "Prima lezione" } });
+    assert.equal(res.status, 200);
+    const sid = ((await res.json()) as { id: string }).id;
+    await idle(sid);
+
+    const quiz = { kind: "probe", type: "ordering", question: "Ordina", steps: ["uno", "due", "tre", "quattro", "cinque"], explanation: "In ordine." };
+    assert.equal((await post(`/api/sessions/${sid}/message`, { text: "FAKE:tool:quiz:" + b64(quiz) })).status, 200);
+    const w = await waiting(sid);
+    const pending = w.items.find((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz" && i.requestId === w.pendingRequestId);
+    assert.ok(pending);
+    assert.deepEqual([...pending.displayOrder].sort((a, b) => a - b), [0, 1, 2, 3, 4]);
+    assert.notDeepEqual(pending.displayOrder, [0, 1, 2, 3, 4]);
+
+    assert.equal((await post(`/api/sessions/${sid}/answer`, {
+      requestId: w.pendingRequestId,
+      kind: "quiz",
+      answer: { selected: [], dontKnow: false, confidence: 60, order: [0, 0, 1, 2, 3] },
+    })).status, 400);
+    assert.equal((await state(sid)).pendingRequestId, w.pendingRequestId);
+
+    const cases: [number[], "correct" | "partial" | "wrong"][] = [
+      [[0, 1, 2, 3, 4], "correct"],
+      [[0, 1, 2, 4, 3], "partial"],
+      [[0, 1, 3, 4, 2], "wrong"],
+    ];
+    for (const [idx, [order, outcome]] of cases.entries()) {
+      let reqId = w.pendingRequestId;
+      if (idx > 0) {
+        assert.equal((await post(`/api/sessions/${sid}/message`, { text: "FAKE:tool:quiz:" + b64(quiz) })).status, 200);
+        reqId = (await waiting(sid)).pendingRequestId;
+      }
+      assert.equal((await post(`/api/sessions/${sid}/answer`, {
+        requestId: reqId,
+        kind: "quiz",
+        answer: { selected: [], dontKnow: false, confidence: 60, order },
+      })).status, 200);
+      await idle(sid);
+
+      const t = await texts(sid);
+      assert.match(t[t.length - 1].text, new RegExp(`"outcome":"${outcome}"`));
+      const q = (await state(sid)).items.filter((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz").at(-1);
+      assert.equal(q?.result?.outcome, outcome);
+      assert.equal(q?.result?.correct, outcome === "correct");
+      const entry = lastLedger();
+      assert.equal(entry.outcome, outcome);
+      assert.equal(entry.type, "ordering");
+    }
+  });
+
+  it("classification: 6/6 correct, 3/6 partial, 2/6 wrong in the ledger", async () => {
+    const res = await post("/api/sessions", { kind: "teach", course: "demo", model: "haiku", ankiOptIn: false, target: { mode: "planned", title: "Prima lezione" } });
+    assert.equal(res.status, 200);
+    const sid = ((await res.json()) as { id: string }).id;
+    await idle(sid);
+
+    const quiz = {
+      kind: "probe",
+      type: "classification",
+      question: "Pari o dispari?",
+      categories: ["Pari", "Dispari"],
+      cases: [
+        { text: "2", category: "Pari" },
+        { text: "4", category: "Pari" },
+        { text: "6", category: "Pari" },
+        { text: "1", category: "Dispari" },
+        { text: "3", category: "Dispari" },
+        { text: "5", category: "Dispari" },
+      ],
+      explanation: "Divisibile per 2.",
+    };
+    assert.equal((await post(`/api/sessions/${sid}/message`, { text: "FAKE:tool:quiz:" + b64(quiz) })).status, 200);
+    const w = await waiting(sid);
+
+    assert.equal((await post(`/api/sessions/${sid}/answer`, {
+      requestId: w.pendingRequestId,
+      kind: "quiz",
+      answer: { selected: [], dontKnow: false, confidence: 60, assignments: ["Primo", "Pari", "Pari", "Dispari", "Dispari", "Dispari"] },
+    })).status, 400);
+    assert.equal((await state(sid)).pendingRequestId, w.pendingRequestId);
+
+    const cases: [string[], "correct" | "partial" | "wrong"][] = [
+      [["Pari", "Pari", "Pari", "Dispari", "Dispari", "Dispari"], "correct"],
+      [["Pari", "Pari", "Pari", "Pari", "Pari", "Pari"], "partial"],
+      [["Dispari", "Dispari", "Pari", "Pari", "Pari", "Dispari"], "wrong"],
+    ];
+    for (const [idx, [assignments, outcome]] of cases.entries()) {
+      let reqId = w.pendingRequestId;
+      if (idx > 0) {
+        assert.equal((await post(`/api/sessions/${sid}/message`, { text: "FAKE:tool:quiz:" + b64(quiz) })).status, 200);
+        reqId = (await waiting(sid)).pendingRequestId;
+      }
+      assert.equal((await post(`/api/sessions/${sid}/answer`, {
+        requestId: reqId,
+        kind: "quiz",
+        answer: { selected: [], dontKnow: false, confidence: 60, assignments },
+      })).status, 200);
+      await idle(sid);
+
+      const t = await texts(sid);
+      assert.match(t[t.length - 1].text, new RegExp(`"outcome":"${outcome}"`));
+      const q = (await state(sid)).items.filter((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz").at(-1);
+      assert.equal(q?.result?.outcome, outcome);
+      assert.equal(q?.result?.correct, outcome === "correct");
+      const entry = lastLedger();
+      assert.equal(entry.outcome, outcome);
+      assert.equal(entry.type, "classification");
+    }
+  });
+
+  it("fill-in: the typed blanks go to the tutor and grade_answer settles them", async () => {
+    const res = await post("/api/sessions", { kind: "teach", course: "demo", model: "haiku", ankiOptIn: false, target: { mode: "planned", title: "Prima lezione" } });
+    assert.equal(res.status, 200);
+    const sid = ((await res.json()) as { id: string }).id;
+    await idle(sid);
+
+    assert.equal((await post(`/api/sessions/${sid}/message`, {
+      text: "FAKE:tool:quiz:" + b64({
+        kind: "probe",
+        type: "fill-in",
+        question: "Completa",
+        text: "La luce si ___ per la ___.",
+        blanks: ["diffonde", "lunghezza d'onda"],
+        explanation: "Rayleigh.",
+      }),
+    })).status, 200);
+    const w = await waiting(sid);
+
+    assert.equal((await post(`/api/sessions/${sid}/answer`, {
+      requestId: w.pendingRequestId,
+      kind: "quiz",
+      answer: { selected: [], dontKnow: false, confidence: 70, blanks: ["sparpaglia", "lunghezza d'onda"] },
+    })).status, 200);
+    await idle(sid);
+
+    const t1 = await texts(sid);
+    assert.match(t1[t1.length - 1].text, /"blanks":\["sparpaglia","lunghezza d'onda"\]/);
+    assert.match(t1[t1.length - 1].text, /"awaitingGrade":true/);
+    const q1 = (await state(sid)).items.filter((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz");
+    assert.equal(q1.length, 1);
+    assert.equal(q1[0].result?.outcome, undefined);
+
+    const mcq = { kind: "probe", question: "Quanto fa 1+1?", options: [{ label: "1" }, { label: "2" }], correctAnswer: "2", explanation: "Fa 2." };
+    assert.equal((await post(`/api/sessions/${sid}/message`, { text: "FAKE:tool:quiz:" + b64(mcq) })).status, 200);
+    await idle(sid);
+    const t2 = await texts(sid);
+    assert.match(t2[t2.length - 1].text, /grade_answer/);
+    assert.equal((await state(sid)).items.filter((i) => i.kind === "quiz").length, 1);
+
+    assert.equal((await post(`/api/sessions/${sid}/message`, {
+      text: "FAKE:tool:grade_answer:" + b64({ outcome: "correct", diagnosis: "Sinonimo accettato." }),
+    })).status, 200);
+    await idle(sid);
+
+    const q2 = (await state(sid)).items.find((i): i is Extract<ChatItem, { kind: "quiz" }> => i.kind === "quiz");
+    assert.equal(q2?.result?.outcome, "correct");
+    assert.equal(q2?.result?.correct, true);
+    assert.equal(q2?.result?.diagnosis, "Sinonimo accettato.");
+
+    const entry = lastLedger();
+    assert.equal(entry.outcome, "correct");
+    assert.equal(entry.type, "fill-in");
+    assert.equal(entry.diagnosis, "Sinonimo accettato.");
+  });
+
+  it("a quiz with 9 steps is refused with a clear error and shows no card", async () => {
+    const res = await post("/api/sessions", { kind: "teach", course: "demo", model: "haiku", ankiOptIn: false, target: { mode: "planned", title: "Prima lezione" } });
+    assert.equal(res.status, 200);
+    const sid = ((await res.json()) as { id: string }).id;
+    await idle(sid);
+
+    assert.equal((await post(`/api/sessions/${sid}/message`, {
+      text: "FAKE:tool:quiz:" + b64({
+        kind: "probe",
+        type: "ordering",
+        question: "Troppi passi",
+        steps: ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"],
+        explanation: "Troppi.",
+      }),
+    })).status, 200);
+    await idle(sid);
+
+    const t = await texts(sid);
+    assert.match(t[t.length - 1].text, /steps: Too big: expected array to have <=8 items/);
+    assert.equal((await state(sid)).items.filter((i) => i.kind === "quiz").length, 0);
+  });
+
+  it("a session saved before free answers loads with its quiz cards unchanged", async () => {
+    const legacyDir = path.join(root, ".learner", "sessions", "legacy-quiz");
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacyItems = [
+      {
+        id: "req:legacy-1",
+        at: "2026-01-01T00:00:00Z",
+        kind: "quiz",
+        requestId: "legacy-1",
+        displayOrder: [1, 0],
+        input: {
+          kind: "probe",
+          question: "Quanto fa 1+1?",
+          options: [{ label: "2" }, { label: "3" }],
+          explanation: "Fa 2.",
+          correctAnswer: "2",
+        },
+        result: { selected: ["2"], dontKnow: false, confidence: 80, correct: true },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(legacyDir, "state.json"),
+      JSON.stringify({
+        state: {
+          id: "legacy-quiz",
+          config: { kind: "teach", course: "demo" },
+          title: "Vecchia sessione",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:01Z",
+          status: "idle",
+          usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, turns: 1 },
+          items: legacyItems,
+          pendingRequestId: null,
+          plan: null,
+          exercises: [],
+        },
+        provider: "claude",
+        canRetry: false,
+      }),
+    );
+
+    await srv.close();
+    srv = await start();
+    const loaded = await state("legacy-quiz");
+    assert.deepEqual(loaded.items, legacyItems);
   });
 });

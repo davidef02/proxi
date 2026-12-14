@@ -81,6 +81,9 @@ fn run<'a>(input: Value, host: &'a dyn ToolHost) -> ToolFuture<'a> {
 }
 
 async fn run_tool(input: Value, host: &dyn ToolHost) -> ToolOutcome {
+    if host.ungraded_quiz().is_some() {
+        return fail(util::UNGRADED.to_string());
+    }
     let course = match course_dir(host) {
         Ok(dir) => dir,
         Err(message) => return fail(message),
@@ -604,5 +607,25 @@ mod tests {
             host.items().last().expect("one item")["kind"],
             json!("finish")
         );
+    }
+
+    #[tokio::test]
+    async fn finish_is_refused_while_a_free_answer_is_ungraded() {
+        let host = approved_lesson(teach(false));
+        host.set_ungraded(Some(json!({
+            "kind": "quiz",
+            "input": { "kind": "probe", "type": "explain", "question": "Q", "explanation": "E" },
+            "result": { "selected": [], "dontKnow": false, "text": "t" }
+        })));
+
+        let out = host.call(&TOOL, fin()).await;
+        assert!(out.is_error);
+        assert_eq!(out.text, util::UNGRADED);
+        let rec_dir = host.data_root().join("courses/demo/learning-records");
+        assert!(!rec_dir.exists() || fs::read_dir(&rec_dir).unwrap().count() == 0);
+
+        host.set_ungraded(None);
+        let ok = host.call(&TOOL, fin()).await;
+        assert!(!ok.is_error, "{}", ok.text);
     }
 }

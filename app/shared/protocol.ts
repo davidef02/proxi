@@ -137,6 +137,7 @@ export type InteractiveItem = Extract<ChatItem, { requestId: string }>;
 
 export type AppToolName =
   | "quiz"
+  | "grade_answer"
   | "ask"
   | "propose_plan"
   | "write_node"
@@ -155,6 +156,9 @@ export type AppToolName =
   | "open_concept"
   | "browse_concepts";
 
+export type QuizType = "mcq" | "short-answer" | "explain" | "find-error" | "ordering" | "fill-in" | "classification";
+export type QuizOutcome = "correct" | "partial" | "wrong";
+
 export interface QuizOption {
   label: string; // bare claim, markdown + LaTeX
   value?: string; // defaults to label
@@ -163,14 +167,28 @@ export interface QuizOption {
 export interface QuizInput {
   /** probe = level mapping (Phase 1a); predict = before teaching a node (open); check = after teaching (Quiz-check). */
   kind: "probe" | "predict" | "check";
+  /** missing = mcq; the free types are graded by the tutor with grade_answer */
+  type?: QuizType;
   /** Plan node id ("N3") for predict/check. */
   nodeId?: string;
   question: string;
-  options: QuizOption[]; // 2..6
+  /** mcq: 2..6; short-answer: optional hidden options; none for explain/find-error/ordering/fill-in/classification */
+  options?: QuizOption[];
   multiSelect?: boolean;
   explanation: string; // shown after answering
-  correctAnswer: string | string[]; // option value(s)
+  /** required with options */
+  correctAnswer?: string | string[]; // option value(s)
   misconceptions?: { value: string; misconception: string }[];
+  /** ordering: 2..8 steps in the right order (shown shuffled) */
+  steps?: string[];
+  /** fill-in: text with each blank written as ___ */
+  text?: string;
+  /** fill-in: expected answer per blank, in order */
+  blanks?: string[];
+  /** classification: 2..4 categories */
+  categories?: string[];
+  /** classification: 2..8 cases with their right category */
+  cases?: { text: string; category: string }[];
 }
 
 /** What the learner submits. `selected` holds option values; empty when dontKnow. */
@@ -180,10 +198,23 @@ export interface QuizAnswer {
   confidence?: number; // 0..100
   note?: string;
   thinkingWhileReading?: string;
+  /** typed or dictated free answer */
+  text?: string;
+  /** short-answer: he asked for the options */
+  revealedOptions?: boolean;
+  /** ordering: authored step indices in his order */
+  order?: number[];
+  /** fill-in: typed blanks, in order */
+  blanks?: string[];
+  /** classification: chosen category per authored case */
+  assignments?: string[];
 }
 
 export interface QuizResult extends QuizAnswer {
-  correct: boolean;
+  /** absent while a free answer awaits its grade */
+  correct?: boolean;
+  outcome?: QuizOutcome;
+  diagnosis?: string;
 }
 
 export interface AskInput {
