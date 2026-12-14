@@ -9,7 +9,6 @@ use serde_json::{Map, Value, json};
 use crate::anki::sync::{self, SyncOptions};
 use crate::concepts;
 use crate::js;
-use crate::knowledge;
 use crate::lesson::artifact;
 use crate::lesson::reference::{self, CompileReferenceOptions};
 use crate::sessions::{invalid_type, issue};
@@ -397,6 +396,7 @@ pub(crate) async fn sync_lesson(host: &dyn ToolHost) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::knowledge;
     use crate::lesson::doc;
     use crate::tools::fake::FakeHost;
 
