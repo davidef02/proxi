@@ -412,11 +412,127 @@ fn decimal_to_number(t: &str) -> Option<f64> {
     t.parse::<f64>().ok()
 }
 
+const QUIZ_LABEL: &str = "<div class=\"step-label\" style=\"color: var(--step-quiz-text);\">🎯 Diagnostic Checkpoint</div>";
+const QUIZ_FEEDBACK: &str = "<div class=\"quiz-feedback-banner\" style=\"display: none;\" role=\"alert\"><div class=\"quiz-feedback-title\"></div><div class=\"quiz-feedback-detail\"></div></div><div class=\"quiz-action-bar\" style=\"display: none;\"><button type=\"button\" class=\"quiz-retry-btn\">🔄 Riprova il Quiz</button></div>";
+
+/// Deterministic permutation of `0..steps.len()`: renders the same every time, never in solved order.
+pub(crate) fn shuffled_order(steps: &[&str]) -> Vec<usize> {
+    let n = steps.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    if n < 2 {
+        return order;
+    }
+    let mut s: u32 = 0x811c9dc5;
+    for step in steps {
+        for &b in step.as_bytes() {
+            s ^= u32::from(b);
+            s = s.wrapping_mul(0x01000193);
+        }
+        s ^= 0x1f;
+        s = s.wrapping_mul(0x01000193);
+    }
+    if s == 0 {
+        s = 1;
+    }
+    for i in (1..n).rev() {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        let j = (s as usize) % (i + 1);
+        order.swap(i, j);
+    }
+    if order.iter().enumerate().all(|(i, &k)| i == k) {
+        order.rotate_left(1);
+    }
+    order
+}
+
+fn quiz_explanation_html(quiz: &Value) -> String {
+    if js_truthy(quiz.get("explanation")) {
+        parse_markdown_prose(text(quiz.get("explanation")))
+    } else {
+        String::new()
+    }
+}
+
+fn render_ordering_quiz(quiz: &Value) -> String {
+    let steps: Vec<&str> = quiz
+        .get("steps")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().map(|v| text(Some(v))).collect())
+        .unwrap_or_default();
+
+    let items: String = shuffled_order(&steps)
+        .into_iter()
+        .map(|k| {
+            format!(
+                "<li class=\"quiz-order-item\" data-step=\"{k}\"><span class=\"quiz-order-text\">{}</span><span class=\"quiz-order-status\" aria-live=\"polite\"></span><span class=\"quiz-order-controls\"><button type=\"button\" class=\"quiz-order-up\" aria-label=\"Sposta su\">↑</button><button type=\"button\" class=\"quiz-order-down\" aria-label=\"Sposta giù\">↓</button></span></li>",
+                escape_html(steps[k])
+            )
+        })
+        .collect();
+
+    let solution: String = steps
+        .iter()
+        .map(|step| format!("<li>{}</li>", escape_html(step)))
+        .collect();
+
+    let question = parse_markdown_prose(text(quiz.get("question")));
+    let explanation = quiz_explanation_html(quiz);
+
+    format!(
+        "<div class=\"step-quiz\" data-quiz-interactive=\"true\" data-quiz-type=\"ordering\">{QUIZ_LABEL}<div class=\"quiz-question\">{question}</div><div class=\"quiz-instruction\">Metti i passaggi nell'ordine giusto con i pulsanti ↑ e ↓, poi premi Verifica.</div><ol class=\"quiz-order-list\">{items}</ol><div class=\"quiz-check-bar\"><button type=\"button\" class=\"quiz-check-btn\">Verifica</button></div>{QUIZ_FEEDBACK}<details class=\"quiz-reveal\"><summary>Mostra la risposta e la spiegazione</summary><div class=\"quiz-explanation\"><strong>Ordine corretto:</strong><ol class=\"quiz-order-solution\">{solution}</ol>{explanation}</div></details></div>"
+    )
+}
+
+fn render_fill_in_quiz(quiz: &Value) -> String {
+    let segments = crate::lesson::fill_in::split_blanks(text(quiz.get("text")));
+    let blanks = quiz
+        .get("blanks")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let mut fill = escape_html(segments[0]);
+    let mut solved = escape_html(segments[0]);
+    for i in 0..segments.len().saturating_sub(1) {
+        let answers_i = blanks
+            .get(i)
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let answers_json = serde_json::to_string(answers_i).unwrap_or_else(|_| "[]".to_string());
+        fill.push_str(&format!(
+            "<input type=\"text\" class=\"quiz-blank\" data-blank=\"{i}\" data-answers=\"{}\" aria-label=\"Spazio {}\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\">",
+            escape_html(&answers_json),
+            i + 1
+        ));
+        let first_answer = answers_i.first().map(|v| text(Some(v))).unwrap_or("");
+        solved.push_str(&format!("<strong>{}</strong>", escape_html(first_answer)));
+
+        let seg_escaped = escape_html(segments[i + 1]);
+        fill.push_str(&seg_escaped);
+        solved.push_str(&seg_escaped);
+    }
+
+    let question = parse_markdown_prose(text(quiz.get("question")));
+    let explanation = quiz_explanation_html(quiz);
+
+    format!(
+        "<div class=\"step-quiz\" data-quiz-interactive=\"true\" data-quiz-type=\"fill-in\">{QUIZ_LABEL}<div class=\"quiz-question\">{question}</div><div class=\"quiz-instruction\">Completa gli spazi, poi premi Verifica.</div><p class=\"quiz-fill-text\">{fill}</p><div class=\"quiz-check-bar\"><button type=\"button\" class=\"quiz-check-btn\">Verifica</button><button type=\"button\" class=\"quiz-solution-btn\">Mostra soluzione</button></div><div class=\"quiz-solution\" hidden><strong>Soluzione:</strong> {solved}</div>{QUIZ_FEEDBACK}<details class=\"quiz-reveal\"><summary>Mostra la risposta e la spiegazione</summary><div class=\"quiz-explanation\">{explanation}</div></details></div>"
+    )
+}
+
 fn render_quiz_html(node: &Value) -> Result<String, String> {
     if !js_truthy(node.get("quiz")) {
         return Ok(String::new());
     }
     let quiz = node.get("quiz").unwrap();
+    match quiz.get("type").and_then(Value::as_str) {
+        Some("ordering") => return Ok(render_ordering_quiz(quiz)),
+        Some("fill-in") => return Ok(render_fill_in_quiz(quiz)),
+        _ => {}
+    }
     let options = quiz.get("options").and_then(Value::as_array);
     let option_count = options.map_or(0, Vec::len);
 
@@ -844,5 +960,121 @@ mod tests {
         for index in [json!("abc"), json!("inf"), json!("1e0")] {
             assert!(render_node_html(&quiz_node(index), 0).is_ok());
         }
+    }
+
+    #[test]
+    fn typed_mcq_renders_like_an_untyped_quiz() {
+        let untyped = quiz_node(json!(2));
+        let mut typed = untyped.clone();
+        typed["quiz"]["type"] = json!("mcq");
+        assert_eq!(
+            render_node_html(&typed, 0).unwrap(),
+            render_node_html(&untyped, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn ordering_quiz_renders_shuffled_steps_with_their_rank() {
+        let node = json!({
+            "nodeId": "ord",
+            "title": "Ordine",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "In che ordine?",
+                "type": "ordering",
+                "steps": ["a", "b", "c", "d", "e <x>"],
+                "explanation": "E"
+            }
+        });
+
+        let html = render_node_html(&node, 0).unwrap();
+        assert!(html.contains("data-quiz-type=\"ordering\""));
+        assert_eq!(html.matches("class=\"quiz-order-item\"").count(), 5);
+        for k in 0..5 {
+            assert_eq!(html.matches(&format!("data-step=\"{k}\"")).count(), 1);
+        }
+
+        let order: Vec<usize> = html
+            .match_indices("data-step=\"")
+            .map(|(idx, _)| {
+                let rest = &html[idx + "data-step=\"".len()..];
+                let end = rest.find('"').unwrap();
+                rest[..end].parse::<usize>().unwrap()
+            })
+            .collect();
+        assert_ne!(order, vec![0, 1, 2, 3, 4]);
+
+        assert!(html.contains("e &lt;x&gt;"));
+        assert!(html.contains("<ol class=\"quiz-order-solution\"><li>a</li><li>b</li>"));
+        assert!(html.contains("class=\"quiz-check-btn\""));
+        assert_eq!(html, render_node_html(&node, 0).unwrap());
+    }
+
+    #[test]
+    fn shuffled_order_is_a_deterministic_non_identity_permutation() {
+        for n in 2..=8 {
+            let sets: Vec<Vec<String>> = (0..3)
+                .map(|variant| {
+                    (0..n)
+                        .map(|i| format!("step-{variant}-{i}"))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for set in &sets {
+                let refs: Vec<&str> = set.iter().map(String::as_str).collect();
+                let perm = shuffled_order(&refs);
+                assert_eq!(perm, shuffled_order(&refs));
+                let identity: Vec<usize> = (0..n).collect();
+                assert_ne!(perm, identity);
+                let mut sorted = perm.clone();
+                sorted.sort_unstable();
+                assert_eq!(sorted, identity);
+            }
+        }
+        assert_eq!(shuffled_order(&["solo"]), vec![0]);
+        assert!(shuffled_order(&[]).is_empty());
+    }
+
+    #[test]
+    fn fill_in_quiz_renders_one_input_per_blank_with_its_answers() {
+        let node = json!({
+            "nodeId": "fill",
+            "title": "Spazi",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "Completa",
+                "type": "fill-in",
+                "text": "Una ___ associa a x < y un solo ____.",
+                "blanks": [["funzione"], ["valore", "output"]],
+                "explanation": "E"
+            }
+        });
+
+        let html = render_node_html(&node, 0).unwrap();
+        assert_eq!(html.matches("class=\"quiz-blank\"").count(), 2);
+        assert!(html.contains("data-blank=\"0\""));
+        assert!(html.contains("data-blank=\"1\""));
+        assert!(html.contains("data-answers=\"[&quot;funzione&quot;]\""));
+        assert!(html.contains("data-answers=\"[&quot;valore&quot;,&quot;output&quot;]\""));
+        assert!(html.contains("x &lt; y"));
+        assert!(html.contains("<div class=\"quiz-solution\" hidden><strong>Soluzione:</strong> Una <strong>funzione</strong> associa"));
+        assert!(html.contains("class=\"quiz-solution-btn\">Mostra soluzione<"));
+
+        let no_blanks = json!({
+            "nodeId": "fill2",
+            "title": "Spazi",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "Completa",
+                "type": "fill-in",
+                "text": "Una ___.",
+                "explanation": "E"
+            }
+        });
+        let html2 = render_node_html(&no_blanks, 0).unwrap();
+        assert!(html2.contains("data-answers=\"[]\""));
     }
 }
