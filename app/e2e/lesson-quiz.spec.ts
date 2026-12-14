@@ -242,8 +242,10 @@ test("classification: 4 of 6 right is parziale with the 2 wrong cases marked", a
   await expect(cases.nth(4)).toHaveClass(/is-misplaced/);
   await expect(cases.nth(5)).toHaveClass(/is-misplaced/);
   await expect(quiz.locator(".quiz-class-case.is-placed")).toHaveCount(4);
+  await expect(quiz.locator(".quiz-retry-btn")).toBeFocused();
 
   await quiz.locator(".quiz-retry-btn").click();
+  await expect(cases.nth(0).getByRole("button", { name: "Pari", exact: true })).toBeFocused();
   await cases.nth(4).getByRole("button", { name: "Pari", exact: true }).click();
   await cases.nth(5).getByRole("button", { name: "Dispari", exact: true }).click();
   await quiz.locator(".quiz-check-btn").click();

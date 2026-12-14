@@ -1454,6 +1454,7 @@
             list.querySelectorAll(".quiz-class-choice").forEach(function(b) {
               b.disabled = true;
             });
+            if (retryBtn) retryBtn.focus();
           });
         }
 
@@ -1470,6 +1471,13 @@
             });
             hideQuizResult(quizEl);
             if (checkBtn) checkBtn.disabled = false;
+            const firstCase = list.querySelector(".quiz-class-case");
+            if (firstCase) {
+              const pressed = firstCase.querySelector('.quiz-class-choice[aria-pressed="true"]');
+              const target = pressed || firstCase.querySelector(".quiz-class-choice");
+              if (target) target.focus();
+            }
+            if (!list.contains(document.activeElement) && checkBtn) checkBtn.focus();
           });
         }
       }
