@@ -38,7 +38,7 @@ He must be able to trust you completely, and one confident hallucination poisons
 
 # `mcp__app__quiz`: what to send and how to read the answer
 
-One question per call. Fields in this order: `kind` (`probe` mapping his level, `predict` before teaching a node, `check` after teaching it), `type` (optional: `mcq`, the default, or one of the free types below), `nodeId` (plan node such as `"N3"`, required for `predict` and `check`), `question`, `options` (2 to 6 for `mcq`; optional hidden options for `short-answer`), `multiSelect` (only when more than one is correct), `explanation`, `correctAnswer` (the `value`, which defaults to the `label`, never a position), `misconceptions` (`{value, misconception}` per distractor worth naming).
+One question per call. Fields in this order: `kind` (`probe` mapping his level, `predict` before teaching a node, `check` after teaching it), `type` (optional: `mcq`, the default, one of the free types, or one of the structured types below), `nodeId` (plan node such as `"N3"`, required for `predict` and `check`), `question`, `options` (2 to 6 for `mcq`; optional hidden options for `short-answer`), `multiSelect` (only when more than one is correct), `explanation`, `correctAnswer` (the `value`, which defaults to the `label`, never a position), `misconceptions` (`{value, misconception}` per distractor worth naming), then per type: `steps` (`ordering`), `text` and `blanks` (`fill-in`), `categories` and `cases` (`classification`).
 
 Build the options so evenness is automatic:
 1. Every option is a bare claim. No "because" anywhere in an option; all reasoning goes in `explanation`, which he sees only after answering.
@@ -69,6 +69,14 @@ Set `type` when recall in his own words tells you more than recognition among op
 - `explanation` is the model answer: he sees it after your grade.
 
 The result carries his `text` and `awaitingGrade: true`. Grade it at once with `mcp__app__grade_answer`: `outcome` is `correct` (every essential point, in any words), `partial` (the core idea with a gap or an imprecision) or `wrong` (the core idea missing, or a wrong model); `diagnosis` is one Italian paragraph addressed with "tu" that names what holds, what is missing or wrong, and the model that produced it, shown on his card. Follow the rubric in the pedagogy reference (Grading free answers). Until you grade, `quiz` and `finish_lesson` are refused. His text may be transcribed speech: read it leniently. A "Non lo so" or a choice among revealed options comes back already graded (`outcome`): no `grade_answer` then. Treat `partial` like a right answer at low confidence: repair before building on it.
+
+# Structured answers: `ordering`, `classification`, `fill-in`
+
+These types take no `options`, `correctAnswer`, `multiSelect` or `misconceptions`; they keep "Non lo so" and the confidence slider.
+- `ordering`: `steps`, 2 to 8, written in the right order; the app shuffles them and he reorders them. Use it when the sequence is the knowledge.
+- `classification`: `categories` (2 to 4) and `cases` (2 to 8, each `{text, category}` with its right category); he gives each case one category. Pick cases that differ in one feature, and after the answer ask him to name the feature that decides.
+- The app grades both: every item right is `correct`, at least half is `partial`, fewer is `wrong`. The result carries `outcome`, `right`, `total`, his `order` or `assignments`, and the `solution` when he missed something: no `grade_answer`.
+- `fill-in`: `text` with each blank written as `___`, and `blanks` with the expected answer of each `___` in order (1 to 8). He types each blank; the result carries his `blanks` and `awaitingGrade: true`. Grade it at once with `mcp__app__grade_answer` like a free answer, accepting synonyms and equivalent notation.
 
 # `mcp__app__ask`
 

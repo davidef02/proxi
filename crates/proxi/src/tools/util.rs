@@ -201,14 +201,169 @@ pub fn quiz_type(input: &Value) -> &str {
     input.get("type").and_then(Value::as_str).unwrap_or("mcq")
 }
 
-/// Whether the quiz is one of the tutor-graded free-answer types.
+/// Whether the quiz is one of the tutor-graded free-answer types (tutor-graded through `grade_answer`).
 pub fn is_free_quiz(input: &Value) -> bool {
-    quiz_type(input) != "mcq"
+    matches!(
+        quiz_type(input),
+        "short-answer" | "explain" | "find-error" | "fill-in"
+    )
 }
 
-/// Grades an answer at submission time: `mcq` as before; free types grade `dontKnow` and revealed
-/// `short-answer` choices immediately, and leave typed answers awaiting `grade_answer`.
+/// Whether the quiz is a structured type graded by the app with partial credit.
+pub fn is_structured_quiz(input: &Value) -> bool {
+    matches!(quiz_type(input), "ordering" | "classification")
+}
+
+/// `(right, total)` score for a structured quiz (`ordering` or `classification`).
+pub fn structured_score(input: &Value, answer: &Value) -> (usize, usize) {
+    match quiz_type(input) {
+        "ordering" => {
+            let total = input
+                .get("steps")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let order = answer.get("order").and_then(Value::as_array);
+            let right = (0..total)
+                .filter(|k| order.and_then(|o| o.get(*k)).and_then(Value::as_u64) == Some(*k as u64))
+                .count();
+            (right, total)
+        }
+        "classification" => {
+            let cases = input.get("cases").and_then(Value::as_array);
+            let total = cases.map_or(0, Vec::len);
+            let assignments = answer.get("assignments").and_then(Value::as_array);
+            let right = match (cases, assignments) {
+                (Some(cases), Some(assignments)) => cases
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, case)| {
+                        let expected = case.get("category").and_then(Value::as_str);
+                        let chosen = assignments.get(*i).and_then(Value::as_str);
+                        expected.is_some() && chosen == expected
+                    })
+                    .count(),
+                _ => 0,
+            };
+            (right, total)
+        }
+        _ => (0, 0),
+    }
+}
+
+/// Partial-credit outcome from `(right, total)`: all right = `correct`, at least half = `partial`.
+pub fn outcome_for(right: usize, total: usize) -> &'static str {
+    if total > 0 && right == total {
+        "correct"
+    } else if total > 0 && right.saturating_mul(2) >= total {
+        "partial"
+    } else {
+        "wrong"
+    }
+}
+
+/// Grades a structured quiz answer, appending `outcome` then `correct` to the answer object.
+pub fn grade_structured(input: &Value, answer: &Value) -> Value {
+    let mut out = match answer.as_object() {
+        Some(object) => object.clone(),
+        None => Map::new(),
+    };
+    let outcome = if js::truthy(answer.get("dontKnow")) {
+        "wrong"
+    } else {
+        let (right, total) = structured_score(input, answer);
+        outcome_for(right, total)
+    };
+    out.insert("outcome".to_string(), Value::String(outcome.to_string()));
+    out.insert("correct".to_string(), Value::Bool(outcome == "correct"));
+    Value::Object(out)
+}
+
+/// Validates the type-specific shape of a structured or fill-in answer before settling.
+pub fn check_structured_answer(input: &Value, answer: &Value) -> Result<(), String> {
+    if js::truthy(answer.get("dontKnow")) {
+        return Ok(());
+    }
+    match quiz_type(input) {
+        "ordering" => {
+            let n = input
+                .get("steps")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let valid = answer
+                .get("order")
+                .and_then(Value::as_array)
+                .is_some_and(|order| {
+                    if order.len() != n {
+                        return false;
+                    }
+                    let mut seen = vec![false; n];
+                    for v in order {
+                        let Some(idx) = v.as_u64().and_then(|u| usize::try_from(u).ok()) else {
+                            return false;
+                        };
+                        if idx >= n || seen[idx] {
+                            return false;
+                        }
+                        seen[idx] = true;
+                    }
+                    true
+                });
+            if !valid {
+                return Err(format!(
+                    "answer.order must list each step index from 0 to {} exactly once",
+                    n.saturating_sub(1)
+                ));
+            }
+            Ok(())
+        }
+        "classification" => {
+            let n = input
+                .get("cases")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let cats: Vec<&str> = input
+                .get("categories")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let valid = answer
+                .get("assignments")
+                .and_then(Value::as_array)
+                .is_some_and(|a| {
+                    a.len() == n && a.iter().all(|v| v.as_str().is_some_and(|s| cats.contains(&s)))
+                });
+            if !valid {
+                return Err(format!(
+                    "answer.assignments must give one of the categories for each of the {n} cases"
+                ));
+            }
+            Ok(())
+        }
+        "fill-in" => {
+            let n = input
+                .get("blanks")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let valid = answer
+                .get("blanks")
+                .and_then(Value::as_array)
+                .is_some_and(|b| b.len() == n && b.iter().all(|v| v.is_string()));
+            if !valid {
+                return Err(format!("answer.blanks must have {n} entries"));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Grades an answer at submission time: structured quizzes with partial credit, `mcq` as before;
+/// free types grade `dontKnow` and revealed `short-answer` choices immediately, and leave typed
+/// answers awaiting `grade_answer`.
 pub fn settle_answer(input: &Value, answer: &Value) -> Value {
+    if is_structured_quiz(input) {
+        return grade_structured(input, answer);
+    }
     if !is_free_quiz(input) {
         return grade_quiz(input, answer);
     }
@@ -547,5 +702,140 @@ mod tests {
         let settled = h.settle_ungraded("correct", "ok").unwrap();
         assert_eq!(settled["result"]["outcome"], json!("correct"));
         assert!(h.ungraded_quiz().is_none());
+    }
+
+    #[test]
+    fn structured_types_and_free_types_are_disjoint() {
+        for t in ["short-answer", "explain", "find-error", "fill-in"] {
+            let q = json!({"type": t});
+            assert!(is_free_quiz(&q), "{t} should be free");
+            assert!(!is_structured_quiz(&q), "{t} should not be structured");
+        }
+        for t in ["ordering", "classification"] {
+            let q = json!({"type": t});
+            assert!(!is_free_quiz(&q), "{t} should not be free");
+            assert!(is_structured_quiz(&q), "{t} should be structured");
+        }
+        assert!(!is_free_quiz(&json!({"type": "mcq"})));
+        assert!(!is_structured_quiz(&json!({"type": "mcq"})));
+        assert!(!is_free_quiz(&json!({})));
+        assert!(!is_structured_quiz(&json!({})));
+    }
+
+    #[test]
+    fn ordering_outcome_follows_the_half_rule() {
+        let input = json!({"type": "ordering", "steps": ["a", "b", "c", "d", "e"]});
+        let full = settle_answer(&input, &json!({"selected": [], "dontKnow": false, "order": [0, 1, 2, 3, 4]}));
+        assert_eq!(full["outcome"], json!("correct"));
+        assert_eq!(full["correct"], json!(true));
+
+        let partial = settle_answer(&input, &json!({"selected": [], "dontKnow": false, "order": [0, 1, 2, 4, 3]}));
+        assert_eq!(partial["outcome"], json!("partial"));
+        assert_eq!(partial["correct"], json!(false));
+
+        let wrong = settle_answer(&input, &json!({"selected": [], "dontKnow": false, "order": [0, 1, 3, 4, 2]}));
+        assert_eq!(wrong["outcome"], json!("wrong"));
+        assert_eq!(wrong["correct"], json!(false));
+    }
+
+    #[test]
+    fn classification_outcome_follows_the_half_rule() {
+        let input = json!({
+            "type": "classification",
+            "categories": ["Pari", "Dispari"],
+            "cases": [
+                {"text": "2", "category": "Pari"},
+                {"text": "4", "category": "Pari"},
+                {"text": "6", "category": "Pari"},
+                {"text": "1", "category": "Dispari"},
+                {"text": "3", "category": "Dispari"},
+                {"text": "5", "category": "Dispari"}
+            ]
+        });
+        let full = settle_answer(
+            &input,
+            &json!({"selected": [], "dontKnow": false, "assignments": ["Pari", "Pari", "Pari", "Dispari", "Dispari", "Dispari"]}),
+        );
+        assert_eq!(full["outcome"], json!("correct"));
+        assert_eq!(full["correct"], json!(true));
+
+        let partial = settle_answer(
+            &input,
+            &json!({"selected": [], "dontKnow": false, "assignments": ["Pari", "Pari", "Pari", "Pari", "Pari", "Pari"]}),
+        );
+        assert_eq!(partial["outcome"], json!("partial"));
+        assert_eq!(partial["correct"], json!(false));
+
+        let wrong = settle_answer(
+            &input,
+            &json!({"selected": [], "dontKnow": false, "assignments": ["Pari", "Pari", "Dispari", "Pari", "Pari", "Pari"]}),
+        );
+        assert_eq!(wrong["outcome"], json!("wrong"));
+        assert_eq!(wrong["correct"], json!(false));
+    }
+
+    #[test]
+    fn structured_dont_know_is_wrong() {
+        let input = json!({"type": "ordering", "steps": ["a", "b"]});
+        let res = settle_answer(&input, &json!({"selected": [], "dontKnow": true}));
+        assert_eq!(res["outcome"], json!("wrong"));
+        assert_eq!(res["correct"], json!(false));
+    }
+
+    #[test]
+    fn grade_structured_keeps_the_answer_keys_then_appends_outcome_and_correct() {
+        let input = json!({"type": "ordering", "steps": ["a", "b"]});
+        let answer = json!({"selected": [], "dontKnow": false, "confidence": 60, "order": [0, 1]});
+        assert_eq!(
+            serde_json::to_string(&grade_structured(&input, &answer)).unwrap(),
+            r#"{"selected":[],"dontKnow":false,"confidence":60,"order":[0,1],"outcome":"correct","correct":true}"#
+        );
+    }
+
+    #[test]
+    fn a_typed_fill_in_awaits_a_grade() {
+        let input = json!({"type": "fill-in", "blanks": ["x", "y"]});
+        let typed = settle_answer(
+            &input,
+            &json!({"selected": [], "dontKnow": false, "blanks": ["x", "z"]}),
+        );
+        assert!(typed.get("outcome").is_none());
+        assert!(awaiting_grade(&input, &typed));
+
+        let dk = settle_answer(&input, &json!({"selected": [], "dontKnow": true}));
+        assert_eq!(dk["outcome"], json!("wrong"));
+        assert!(!awaiting_grade(&input, &dk));
+
+        let ord = json!({"type": "ordering", "steps": ["a", "b"]});
+        let ord_res = settle_answer(&ord, &json!({"selected": [], "dontKnow": false, "order": [0, 1]}));
+        assert!(!awaiting_grade(&ord, &ord_res));
+    }
+
+    #[test]
+    fn check_structured_answer_checks_the_shape() {
+        let ord = json!({"type": "ordering", "steps": ["a", "b", "c"]});
+        assert!(check_structured_answer(&ord, &json!({"selected": [], "dontKnow": false, "order": [2, 0, 1]})).is_ok());
+        assert!(check_structured_answer(&ord, &json!({"selected": [], "dontKnow": false, "order": [0, 0, 1]})).is_err());
+        assert!(check_structured_answer(&ord, &json!({"selected": [], "dontKnow": false, "order": [0, 1]})).is_err());
+        assert!(check_structured_answer(&ord, &json!({"selected": [], "dontKnow": false, "order": [0, 1, 3]})).is_err());
+        assert!(check_structured_answer(&ord, &json!({"selected": [], "dontKnow": false, "order": [0, 1, "2"]})).is_err());
+        assert!(check_structured_answer(&ord, &json!({"selected": [], "dontKnow": false})).is_err());
+        assert!(check_structured_answer(&ord, &json!({"selected": [], "dontKnow": true})).is_ok());
+
+        let cls = json!({
+            "type": "classification",
+            "categories": ["A", "B"],
+            "cases": [{"text": "1", "category": "A"}, {"text": "2", "category": "B"}]
+        });
+        assert!(check_structured_answer(&cls, &json!({"selected": [], "dontKnow": false, "assignments": ["A", "C"]})).is_err());
+        assert!(check_structured_answer(&cls, &json!({"selected": [], "dontKnow": false, "assignments": ["A"]})).is_err());
+        assert!(check_structured_answer(&cls, &json!({"selected": [], "dontKnow": false, "assignments": ["A", "B"]})).is_ok());
+
+        let fill = json!({"type": "fill-in", "blanks": ["x", "y"]});
+        assert!(check_structured_answer(&fill, &json!({"selected": [], "dontKnow": false, "blanks": ["x"]})).is_err());
+        assert!(check_structured_answer(&fill, &json!({"selected": [], "dontKnow": false, "blanks": ["x", "y"]})).is_ok());
+
+        let mcq = json!({"type": "mcq", "correctAnswer": "A"});
+        assert!(check_structured_answer(&mcq, &json!({"selected": ["A"]})).is_ok());
     }
 }

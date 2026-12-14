@@ -125,7 +125,7 @@ values, and the status board draws one dot per node coloured by it.
 
 ## Question types
 
-Choose the type that makes him produce what the step needs, and vary types across a lesson. Only multiple choice has its own tool today: in the app every graded question still goes through `quiz` (the tool's rules win; borrow the type's intent, e.g. options that list step sequences for ordering), while chat runtimes ask the other types as chat turns. A `predict` question before a step helps when he can reason toward it and the answer is resolved right after: Brod (2021), https://doi.org/10.3758/s13423-021-01904-1
+Choose the type that makes him produce what the step needs, and vary types across a lesson. In the app each type is a `type` of the `quiz` tool (the tool's rules win), while chat runtimes ask them as chat turns. A `predict` question before a step helps when he can reason toward it and the answer is resolved right after: Brod (2021), https://doi.org/10.3758/s13423-021-01904-1
 
 - **Multiple choice**: he picks the bare claim (or claims) that hold among symmetric options; construction rules are in Quiz Construction Heuristics below.
   - When: probing many strands quickly, checking a step, and telling close misconceptions apart with plausible competing distractors.
@@ -175,11 +175,12 @@ Every diagnostic quiz must adhere to strict parallelism:
 
 ### Grading free answers
 
-Free answers (`short-answer`, `explain`, `find-error`) are graded by the teacher with `grade_answer`:
+Free answers (`short-answer`, `explain`, `find-error`) and `fill-in` blanks are graded by the teacher with `grade_answer`:
 
 - **Correct**: every essential point is there, in any words; a dictation slip or a missing formality is not an error.
 - **Partial**: the core idea is there with a gap, an imprecision or a step he cannot justify; or he picked the right option only after revealing the options.
 - **Wrong**: the core idea is missing, or the answer follows a wrong model.
+- **Fill-in**: judge the blanks together; a synonym or an equivalent notation of the expected answer is right.
 
 The diagnosis (one Italian paragraph, "tu") names what holds, what is missing or wrong, and the model that produced the gap. Only `correct` passes a check and unlocks an Anki card; after `partial`, remediate and ask a fresh check.
 
