@@ -48,7 +48,7 @@
                 "tools": [
                   {
                     "name": "quiz",
-                    "description": "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type short-answer, explain or find-error: he types or dictates the answer, which comes back as text for you to grade with grade_answer. Use for probes, predictions and checks.",
+                    "description": "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type ordering (steps) or classification (categories, cases): graded by the app with partial credit. type short-answer, explain, find-error or fill-in (text with ___ blanks, blanks): he types or dictates the answer, which comes back for you to grade with grade_answer. Use for probes, predictions and checks.",
                     "inputSchema": {
                       "type": "object",
                       "properties": {
@@ -67,9 +67,12 @@
                             "mcq",
                             "short-answer",
                             "explain",
-                            "find-error"
+                            "find-error",
+                            "ordering",
+                            "fill-in",
+                            "classification"
                           ],
-                          "description": "mcq (default) = options graded by the app. short-answer = a short typed answer, with optional hidden options he may reveal. explain = he explains in his own words. find-error = the question shows a worked solution with one error; he says where and why. Free types come back as text for you to grade with grade_answer."
+                          "description": "mcq (default) = options graded by the app. short-answer = a short typed answer, with optional hidden options he may reveal. explain = he explains in his own words. find-error = the question shows a worked solution with one error; he says where and why. ordering = he reorders the steps. classification = he gives each case one category. fill-in = he types each blank of text. Free types (short-answer, explain, find-error, fill-in) come back for you to grade with grade_answer; ordering and classification are graded by the app."
                         },
                         "nodeId": {
                           "description": "Plan node id such as \"N3\". Required for predict and check.",
@@ -101,7 +104,7 @@
                               "label"
                             ]
                           },
-                          "description": "mcq: 2 to 6 bare claims (required). short-answer: optional hidden options, shown only if he asks. None for explain and find-error. Never add an I-dont-know option: the app adds it."
+                          "description": "mcq: 2 to 6 bare claims (required). short-answer: optional hidden options, shown only if he asks. None for explain, find-error, ordering, fill-in and classification. Never add an I-dont-know option: the app adds it."
                         },
                         "multiSelect": {
                           "description": "Set when more than one option is correct.",
@@ -144,6 +147,64 @@
                               "misconception"
                             ]
                           }
+                        },
+                        "steps": {
+                          "description": "ordering: 2 to 8 steps written in the right order; the app shuffles them.",
+                          "minItems": 2,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "text": {
+                          "description": "fill-in: the text he completes, each blank written as ___ (three or more underscores).",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "blanks": {
+                          "description": "fill-in: the expected answer of each ___ in order (1 to 8). Grade his blanks with grade_answer, accepting synonyms.",
+                          "minItems": 1,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "categories": {
+                          "description": "classification: 2 to 4 category names.",
+                          "minItems": 2,
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "cases": {
+                          "description": "classification: 2 to 8 contrasting cases, each with its right category.",
+                          "minItems": 2,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "category": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "category"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -158,7 +219,7 @@
                   },
                   {
                     "name": "grade_answer",
-                    "description": "Grade the learner's free answer to the last short-answer, explain or find-error quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
+                    "description": "Grade the learner's free answer to the last short-answer, explain, find-error or fill-in quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
                     "inputSchema": {
                       "type": "object",
                       "properties": {
@@ -600,7 +661,7 @@
                 "tools": [
                   {
                     "name": "quiz",
-                    "description": "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type short-answer, explain or find-error: he types or dictates the answer, which comes back as text for you to grade with grade_answer. Use for probes, predictions and checks.",
+                    "description": "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type ordering (steps) or classification (categories, cases): graded by the app with partial credit. type short-answer, explain, find-error or fill-in (text with ___ blanks, blanks): he types or dictates the answer, which comes back for you to grade with grade_answer. Use for probes, predictions and checks.",
                     "inputSchema": {
                       "type": "object",
                       "properties": {
@@ -619,9 +680,12 @@
                             "mcq",
                             "short-answer",
                             "explain",
-                            "find-error"
+                            "find-error",
+                            "ordering",
+                            "fill-in",
+                            "classification"
                           ],
-                          "description": "mcq (default) = options graded by the app. short-answer = a short typed answer, with optional hidden options he may reveal. explain = he explains in his own words. find-error = the question shows a worked solution with one error; he says where and why. Free types come back as text for you to grade with grade_answer."
+                          "description": "mcq (default) = options graded by the app. short-answer = a short typed answer, with optional hidden options he may reveal. explain = he explains in his own words. find-error = the question shows a worked solution with one error; he says where and why. ordering = he reorders the steps. classification = he gives each case one category. fill-in = he types each blank of text. Free types (short-answer, explain, find-error, fill-in) come back for you to grade with grade_answer; ordering and classification are graded by the app."
                         },
                         "nodeId": {
                           "description": "Plan node id such as \"N3\". Required for predict and check.",
@@ -653,7 +717,7 @@
                               "label"
                             ]
                           },
-                          "description": "mcq: 2 to 6 bare claims (required). short-answer: optional hidden options, shown only if he asks. None for explain and find-error. Never add an I-dont-know option: the app adds it."
+                          "description": "mcq: 2 to 6 bare claims (required). short-answer: optional hidden options, shown only if he asks. None for explain, find-error, ordering, fill-in and classification. Never add an I-dont-know option: the app adds it."
                         },
                         "multiSelect": {
                           "description": "Set when more than one option is correct.",
@@ -696,6 +760,64 @@
                               "misconception"
                             ]
                           }
+                        },
+                        "steps": {
+                          "description": "ordering: 2 to 8 steps written in the right order; the app shuffles them.",
+                          "minItems": 2,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "text": {
+                          "description": "fill-in: the text he completes, each blank written as ___ (three or more underscores).",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "blanks": {
+                          "description": "fill-in: the expected answer of each ___ in order (1 to 8). Grade his blanks with grade_answer, accepting synonyms.",
+                          "minItems": 1,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "categories": {
+                          "description": "classification: 2 to 4 category names.",
+                          "minItems": 2,
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "cases": {
+                          "description": "classification: 2 to 8 contrasting cases, each with its right category.",
+                          "minItems": 2,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "category": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "category"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -710,7 +832,7 @@
                   },
                   {
                     "name": "grade_answer",
-                    "description": "Grade the learner's free answer to the last short-answer, explain or find-error quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
+                    "description": "Grade the learner's free answer to the last short-answer, explain, find-error or fill-in quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
                     "inputSchema": {
                       "type": "object",
                       "properties": {
@@ -1633,7 +1755,7 @@
                 "tools": [
                   {
                     "name": "quiz",
-                    "description": "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type short-answer, explain or find-error: he types or dictates the answer, which comes back as text for you to grade with grade_answer. Use for probes, predictions and checks.",
+                    "description": "Ask the learner one question as a card; blocks until answered. type mcq (default): clickable options graded by the app; returns the graded result with his confidence and optional note. type ordering (steps) or classification (categories, cases): graded by the app with partial credit. type short-answer, explain, find-error or fill-in (text with ___ blanks, blanks): he types or dictates the answer, which comes back for you to grade with grade_answer. Use for probes, predictions and checks.",
                     "inputSchema": {
                       "type": "object",
                       "properties": {
@@ -1652,9 +1774,12 @@
                             "mcq",
                             "short-answer",
                             "explain",
-                            "find-error"
+                            "find-error",
+                            "ordering",
+                            "fill-in",
+                            "classification"
                           ],
-                          "description": "mcq (default) = options graded by the app. short-answer = a short typed answer, with optional hidden options he may reveal. explain = he explains in his own words. find-error = the question shows a worked solution with one error; he says where and why. Free types come back as text for you to grade with grade_answer."
+                          "description": "mcq (default) = options graded by the app. short-answer = a short typed answer, with optional hidden options he may reveal. explain = he explains in his own words. find-error = the question shows a worked solution with one error; he says where and why. ordering = he reorders the steps. classification = he gives each case one category. fill-in = he types each blank of text. Free types (short-answer, explain, find-error, fill-in) come back for you to grade with grade_answer; ordering and classification are graded by the app."
                         },
                         "nodeId": {
                           "description": "Plan node id such as \"N3\". Required for predict and check.",
@@ -1686,7 +1811,7 @@
                               "label"
                             ]
                           },
-                          "description": "mcq: 2 to 6 bare claims (required). short-answer: optional hidden options, shown only if he asks. None for explain and find-error. Never add an I-dont-know option: the app adds it."
+                          "description": "mcq: 2 to 6 bare claims (required). short-answer: optional hidden options, shown only if he asks. None for explain, find-error, ordering, fill-in and classification. Never add an I-dont-know option: the app adds it."
                         },
                         "multiSelect": {
                           "description": "Set when more than one option is correct.",
@@ -1729,6 +1854,64 @@
                               "misconception"
                             ]
                           }
+                        },
+                        "steps": {
+                          "description": "ordering: 2 to 8 steps written in the right order; the app shuffles them.",
+                          "minItems": 2,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "text": {
+                          "description": "fill-in: the text he completes, each blank written as ___ (three or more underscores).",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "blanks": {
+                          "description": "fill-in: the expected answer of each ___ in order (1 to 8). Grade his blanks with grade_answer, accepting synonyms.",
+                          "minItems": 1,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "categories": {
+                          "description": "classification: 2 to 4 category names.",
+                          "minItems": 2,
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "cases": {
+                          "description": "classification: 2 to 8 contrasting cases, each with its right category.",
+                          "minItems": 2,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "category": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "category"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -1743,7 +1926,7 @@
                   },
                   {
                     "name": "grade_answer",
-                    "description": "Grade the learner's free answer to the last short-answer, explain or find-error quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
+                    "description": "Grade the learner's free answer to the last short-answer, explain, find-error or fill-in quiz: outcome correct, partial or wrong, plus a one-paragraph Italian diagnosis shown on his card. Call it right after such a quiz returns awaitingGrade; quiz and finish_lesson are refused until then.",
                     "inputSchema": {
                       "type": "object",
                       "properties": {

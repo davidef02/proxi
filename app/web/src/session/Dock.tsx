@@ -10,6 +10,8 @@ import { Markdown } from "./Markdown.tsx";
 import { askOptions, type AskItem } from "./cards/AskCard.tsx";
 import { KIND_LABEL, LETTERS, quizOptions, type QuizItem } from "./cards/QuizCard.tsx";
 import { isFreeQuiz } from "./cards/quiz-outcome.ts";
+import { caseOrder, stepOrder, structuredReady } from "./cards/structured-quiz.ts";
+import { ClassificationInput, FillInInput, OrderingInput } from "./StructuredInputs.tsx";
 import { ErrorLine, btn, btnPrimary, field, isTyping, useSubmit } from "./ui.tsx";
 import { useDictation } from "./useDictation.ts";
 import { DictationButton } from "./DictationButton.tsx";
@@ -108,14 +110,30 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
   const [showOptions, setShowOptions] = useState(false);
   const free = isFreeQuiz(input);
   const hasHidden = input.type === "short-answer" && options.length > 0;
-  const typing = free && !showOptions;
+  const type = input.type ?? "mcq";
+  const mode = type === "ordering" || type === "classification" || type === "fill-in" ? type : free && !showOptions ? "typing" : "options";
+  const typing = mode === "typing";
+  const withNote = mode === "options" || mode === "ordering" || mode === "classification";
+  const [order, setOrder] = useState(() => stepOrder(item));
+  const [blanks, setBlanks] = useState<string[]>(() => (input.blanks ?? []).map(() => ""));
+  const [assignments, setAssignments] = useState<(string | undefined)[]>(() => (input.cases ?? []).map(() => undefined));
+  const cOrder = caseOrder(item);
   const { busy, error, run } = useSubmit();
-  const canSubmit = !busy && (dontKnow || (typing ? text.trim() !== "" : selected.length > 0));
+  const canSubmit =
+    !busy &&
+    (dontKnow ||
+      (mode === "typing"
+        ? text.trim() !== ""
+        : mode === "options"
+          ? selected.length > 0
+          : structuredReady(input, { blanks, assignments })));
 
   const revealedRef = useRef(revealed);
   revealedRef.current = revealed;
   const typingRef = useRef(typing);
   typingRef.current = typing;
+  const withNoteRef = useRef(withNote);
+  withNoteRef.current = withNote;
 
   const dictation = useDictation({
     onTranscribed: (speech) => {
@@ -124,7 +142,7 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
       } else if (typingRef.current) {
         setText((prev) => (prev.trim() ? prev.trim() + " " + speech : speech));
         setDontKnow(false);
-      } else {
+      } else if (withNoteRef.current) {
         setNote((prev) => (prev.trim() ? prev.trim() + " " + speech : speech));
       }
     },
@@ -141,20 +159,23 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
   const submit = () => {
     if (!canSubmit) return;
     const answer: QuizAnswer = {
-      selected: dontKnow || typing ? [] : selected,
+      selected: dontKnow || mode !== "options" ? [] : selected,
       dontKnow,
       confidence: conf,
-      ...(!typing && note.trim() ? { note: note.trim() } : {}),
+      ...(withNote && note.trim() ? { note: note.trim() } : {}),
       ...(typing && !dontKnow && text.trim() ? { text: text.trim() } : {}),
       ...(showOptions ? { revealedOptions: true } : {}),
       ...(readingThinking.trim() ? { thinkingWhileReading: readingThinking.trim() } : {}),
+      ...(mode === "ordering" && !dontKnow ? { order } : {}),
+      ...(mode === "fill-in" && !dontKnow ? { blanks: blanks.map((b) => b.trim()) } : {}),
+      ...(mode === "classification" && !dontKnow ? { assignments: assignments as string[] } : {}),
     };
     void run(() => api.answer(sessionId, { requestId: item.requestId, kind: "quiz", answer }));
   };
   useDockKeys((e) => {
     if ((e.ctrlKey || e.metaKey) && (e.key === "d" || e.key === "D")) {
       e.preventDefault();
-      dictation.toggle();
+      if (!revealed || mode !== "fill-in") dictation.toggle();
       return;
     }
     if (e.key === "Escape" && dictation.isRecording) {
@@ -186,7 +207,7 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
     }
     const n = Number(e.key);
     if (e.key === "0") noIdea();
-    else if (!typing && n >= 1 && n <= options.length) toggle(options[n - 1].value);
+    else if (mode === "options" && n >= 1 && n <= options.length) toggle(options[n - 1].value);
     else return;
     e.preventDefault();
   });
@@ -250,7 +271,13 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
             <span className="text-[11px] text-muted-foreground">
               {typing
                 ? "0 non lo so · Invio invia · Maiusc+Invio a capo"
-                : `${multi ? "Più risposte possibili · " : ""}1–${options.length} sceglie · 0 non lo so · Invio invia`}
+                : mode === "ordering"
+                  ? "↑↓ sposta un passo · 0 non lo so · Invio invia"
+                  : mode === "classification"
+                    ? "Una categoria per caso · 0 non lo so · Invio invia"
+                    : mode === "fill-in"
+                      ? "Tab passa allo spazio seguente · 0 non lo so · Invio invia"
+                      : `${multi ? "Più risposte possibili · " : ""}1–${options.length} sceglie · 0 non lo so · Invio invia`}
             </span>
             <button type="button" className={btnPrimary} disabled={!canSubmit} onClick={submit}>
               Invia ↵
@@ -296,6 +323,70 @@ function QuizDock({ item, sessionId }: { item: QuizItem; sessionId: string }) {
               <button type="button" className={btn} disabled={busy} onClick={() => setShowOptions(true)}>
                 Mostra opzioni
               </button>
+            </div>
+          )}
+          <div className="mt-4">
+            <ConfidencePicker value={conf} onChange={setConf} />
+          </div>
+        </>
+      ) : mode === "ordering" || mode === "classification" || mode === "fill-in" ? (
+        <>
+          {mode === "ordering" ? (
+            <OrderingInput
+              steps={input.steps ?? []}
+              order={order}
+              disabled={busy}
+              onChange={(next) => {
+                setDontKnow(false);
+                setOrder(next);
+              }}
+            />
+          ) : mode === "classification" ? (
+            <ClassificationInput
+              cases={input.cases ?? []}
+              order={cOrder}
+              categories={input.categories ?? []}
+              assignments={assignments}
+              disabled={busy}
+              onAssign={(idx, cat) => {
+                setDontKnow(false);
+                setAssignments((prev) => prev.map((a, i) => (i === idx ? cat : a)));
+              }}
+            />
+          ) : (
+            <FillInInput
+              text={input.text ?? ""}
+              values={blanks}
+              disabled={busy}
+              onChange={(idx, val) => {
+                setDontKnow(false);
+                setBlanks((prev) => prev.map((b, i) => (i === idx ? val : b)));
+              }}
+            />
+          )}
+          <fieldset disabled={busy} className="mt-3 space-y-1.5">
+            <legend className="sr-only">Non lo so</legend>
+            <Row n="0" on={dontKnow} onClick={noIdea}>
+              <span className="font-prose text-[15px] text-muted-foreground">Non lo so</span>
+            </Row>
+          </fieldset>
+          {withNote && (
+            <div className="mt-4">
+              <div className="mb-1.5 flex items-center justify-between">
+                <label htmlFor={`quiz-note-${item.requestId}`} className="block text-xs font-medium text-foreground">
+                  Il tuo ragionamento
+                </label>
+                <DictationButton dictation={dictation} compact />
+              </div>
+              <textarea
+                id={`quiz-note-${item.requestId}`}
+                className={`${field} min-h-[4.5rem] resize-y`}
+                rows={3}
+                value={note}
+                placeholder="Perché questa risposta? Anche mezza idea va bene"
+                aria-label="Il tuo ragionamento"
+                onChange={(e) => setNote(e.target.value)}
+              />
             </div>
           )}
           <div className="mt-4">

@@ -156,7 +156,7 @@ export type AppToolName =
   | "open_concept"
   | "browse_concepts";
 
-export type QuizType = "mcq" | "short-answer" | "explain" | "find-error";
+export type QuizType = "mcq" | "short-answer" | "explain" | "find-error" | "ordering" | "fill-in" | "classification";
 export type QuizOutcome = "correct" | "partial" | "wrong";
 
 export interface QuizOption {
@@ -172,13 +172,23 @@ export interface QuizInput {
   /** Plan node id ("N3") for predict/check. */
   nodeId?: string;
   question: string;
-  /** mcq: 2..6; short-answer: optional hidden options; none for explain/find-error */
+  /** mcq: 2..6; short-answer: optional hidden options; none for explain/find-error/ordering/fill-in/classification */
   options?: QuizOption[];
   multiSelect?: boolean;
   explanation: string; // shown after answering
   /** required with options */
   correctAnswer?: string | string[]; // option value(s)
   misconceptions?: { value: string; misconception: string }[];
+  /** ordering: 2..8 steps in the right order (shown shuffled) */
+  steps?: string[];
+  /** fill-in: text with each blank written as ___ */
+  text?: string;
+  /** fill-in: expected answer per blank, in order */
+  blanks?: string[];
+  /** classification: 2..4 categories */
+  categories?: string[];
+  /** classification: 2..8 cases with their right category */
+  cases?: { text: string; category: string }[];
 }
 
 /** What the learner submits. `selected` holds option values; empty when dontKnow. */
@@ -192,6 +202,12 @@ export interface QuizAnswer {
   text?: string;
   /** short-answer: he asked for the options */
   revealedOptions?: boolean;
+  /** ordering: authored step indices in his order */
+  order?: number[];
+  /** fill-in: typed blanks, in order */
+  blanks?: string[];
+  /** classification: chosen category per authored case */
+  assignments?: string[];
 }
 
 export interface QuizResult extends QuizAnswer {

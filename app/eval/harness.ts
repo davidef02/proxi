@@ -145,18 +145,45 @@ export async function runScenario(
 
     const quizAnswer = (input: QuizInput): { answer: QuizAnswer; label: string } => {
       const targets = targetsOf(input.question);
-      // Free types have no options to pick: the "right" answer is the model answer as text, so the
-      // tutor receives something to grade and the label never claims a graded "corretto".
-      const free = input.type !== undefined && input.type !== "mcq";
-      const correctSelected = Array.isArray(input.correctAnswer)
-        ? [...input.correctAnswer]
-        : input.correctAnswer !== undefined
-          ? [input.correctAnswer]
-          : [];
-      const right = (confidence: number): { answer: QuizAnswer; label: string } =>
-        free
-          ? { answer: { selected: [], dontKnow: false, confidence, text: input.explanation }, label: `risposta modello (${confidence})` }
-          : { answer: { selected: correctSelected, dontKnow: false, confidence }, label: `corretto (${confidence})` };
+      // Free and structured types have no options to pick: match each type's payload so the
+      // engine accepts it and the label never claims a graded "corretto" for free types.
+      const right = (confidence: number): { answer: QuizAnswer; label: string } => {
+        switch (input.type ?? "mcq") {
+          case "ordering":
+            return {
+              answer: { selected: [], dontKnow: false, confidence, order: (input.steps ?? []).map((_, i) => i) },
+              label: `ordine giusto (${confidence})`,
+            };
+          case "classification":
+            return {
+              answer: { selected: [], dontKnow: false, confidence, assignments: (input.cases ?? []).map((c) => c.category) },
+              label: `categorie giuste (${confidence})`,
+            };
+          case "fill-in":
+            return {
+              answer: { selected: [], dontKnow: false, confidence, blanks: [...(input.blanks ?? [])] },
+              label: `spazi attesi (${confidence})`,
+            };
+          case "short-answer":
+          case "explain":
+          case "find-error":
+            return {
+              answer: { selected: [], dontKnow: false, confidence, text: input.explanation },
+              label: `risposta modello (${confidence})`,
+            };
+          case "mcq": {
+            const correctSelected = Array.isArray(input.correctAnswer)
+              ? [...input.correctAnswer]
+              : input.correctAnswer !== undefined
+                ? [input.correctAnswer]
+                : [];
+            return {
+              answer: { selected: correctSelected, dontKnow: false, confidence },
+              label: `corretto (${confidence})`,
+            };
+          }
+        }
+      };
       if (isPureVue(input.question) && targets.length > 0 && targets.every((c) => c.status === "solid" || c.status === "taught")) {
         return right(90);
       }

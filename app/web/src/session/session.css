@@ -1,6 +1,7 @@
 /* Session page: prose + braille spinner. Plain CSS on the tokens of styles.css (A6). */
 .prose-lh { font-family: var(--font-prose); font-size: 16px; line-height: 1.7; color: var(--foreground); }
 .prose-lh.sm { font-size: 15px; line-height: 1.6; }
+.prose-inline > div { display: inline; white-space: inherit; }
 .prose-lh :is(p, ul, ol, h1, h2, h3, h4):first-child { margin-top: 0; }
 .prose-lh :is(p, ul, ol):last-child { margin-bottom: 0; }
 .prose-lh span[style*="--sdm-c"] { background-color: transparent !important; }

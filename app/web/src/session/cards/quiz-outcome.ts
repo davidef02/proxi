@@ -2,7 +2,11 @@ import type { QuizInput, QuizResult } from "../../../../shared/protocol.ts";
 
 export type BadgeTone = "good" | "warn" | "bad" | "muted";
 
-export const isFreeQuiz = (input: QuizInput) => (input.type ?? "mcq") !== "mcq";
+export const isFreeQuiz = (input: QuizInput) =>
+  ["short-answer", "explain", "find-error", "fill-in"].includes(input.type ?? "mcq");
+
+export const isStructuredQuiz = (input: QuizInput) =>
+  input.type === "ordering" || input.type === "classification";
 
 export function quizBadge(input: QuizInput, result: QuizResult): { label: string; tone: BadgeTone } {
   if (result.dontKnow) return { label: "Non lo so", tone: "muted" };

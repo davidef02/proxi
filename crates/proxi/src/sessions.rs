@@ -660,6 +660,29 @@ fn answer_payload(kind: &str, answer: &Map<String, Value>, issues: &mut Vec<Stri
             )),
             None => {}
         }
+        match answer.get("order") {
+            Some(Value::Array(items)) => {
+                let mut order = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    match item.as_u64() {
+                        Some(n) => order.push(n),
+                        None => issues.push(issue(
+                            &format!("answer.order.{index}"),
+                            "Invalid input: expected a non-negative integer",
+                        )),
+                    }
+                }
+                out.insert("order".to_string(), json!(order));
+            }
+            Some(other) => issues.push(issue("answer.order", &invalid_type("array", Some(other)))),
+            None => {}
+        }
+        if let Some(blanks) = string_list(answer, "blanks", issues) {
+            out.insert("blanks".to_string(), json!(blanks));
+        }
+        if let Some(assignments) = string_list(answer, "assignments", issues) {
+            out.insert("assignments".to_string(), json!(assignments));
+        }
         return Value::Object(out);
     }
 
@@ -667,6 +690,44 @@ fn answer_payload(kind: &str, answer: &Map<String, Value>, issues: &mut Vec<Stri
         out.insert("other".to_string(), json!(other));
     }
     Value::Object(out)
+}
+
+/// `z.array(z.string().max(5000)).optional()`: absent stays away, invalid entries become issues.
+fn string_list(
+    answer: &Map<String, Value>,
+    key: &str,
+    issues: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    match answer.get(key) {
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let path = format!("answer.{key}.{index}");
+                match item {
+                    Value::String(text) => {
+                        if utf16_len(text) > 5000 {
+                            issues.push(issue(
+                                &path,
+                                "Too big: expected string to have <=5000 characters",
+                            ));
+                        } else {
+                            out.push(text.clone());
+                        }
+                    }
+                    other => issues.push(string_issue(&path, Some(other))),
+                }
+            }
+            Some(out)
+        }
+        Some(other) => {
+            issues.push(issue(
+                &format!("answer.{key}"),
+                &invalid_type("array", Some(other)),
+            ));
+            None
+        }
+        None => None,
+    }
 }
 
 /// `z.string().max(5000).optional()`: absent stays away, a too-long string is an issue.
@@ -2189,6 +2250,9 @@ impl SessionManager {
                 match kind.as_str() {
                     "quiz" => {
                         let input = item.get("input").cloned().unwrap_or(Value::Null);
+                        if let Err(message) = tools::util::check_structured_answer(&input, &payload) {
+                            return Err(HttpError::new(400, message));
+                        }
                         item["result"] = tools::util::settle_answer(&input, &payload);
                     }
                     "ask" => item["answer"] = payload.clone(),
@@ -3008,6 +3072,62 @@ mod tests {
             let error = validate_answer(&body).unwrap_err();
             assert_eq!(error.status, StatusCode::BAD_REQUEST);
             assert_eq!(error.message, message);
+        }
+    }
+
+    #[test]
+    fn answer_validation_keeps_structured_answers() {
+        assert_eq!(
+            serde_json::to_string(
+                &validate_answer(&json!({
+                    "requestId": "r",
+                    "kind": "quiz",
+                    "answer": {
+                        "selected": [],
+                        "dontKnow": false,
+                        "order": [1, 0],
+                        "blanks": ["a"],
+                        "assignments": ["X"],
+                        "extra": 1,
+                    },
+                }))
+                .unwrap()
+            )
+            .unwrap(),
+            r#"{"requestId":"r","kind":"quiz","answer":{"selected":[],"dontKnow":false,"order":[1,0],"blanks":["a"],"assignments":["X"]}}"#
+        );
+
+        let cases = [
+            (
+                json!({"requestId": "r", "kind": "quiz", "answer": {"selected": [], "dontKnow": false, "order": "x"}}),
+                "answer.order: Invalid input: expected array",
+            ),
+            (
+                json!({"requestId": "r", "kind": "quiz", "answer": {"selected": [], "dontKnow": false, "order": [0, -1]}}),
+                "answer.order.1: Invalid input: expected a non-negative integer",
+            ),
+            (
+                json!({"requestId": "r", "kind": "quiz", "answer": {"selected": [], "dontKnow": false, "order": [0.5]}}),
+                "answer.order.0: Invalid input: expected a non-negative integer",
+            ),
+            (
+                json!({"requestId": "r", "kind": "quiz", "answer": {"selected": [], "dontKnow": false, "blanks": [1]}}),
+                "answer.blanks.0:",
+            ),
+            (
+                json!({"requestId": "r", "kind": "quiz", "answer": {"selected": [], "dontKnow": false, "assignments": ["x".repeat(5001)]}}),
+                "answer.assignments.0: Too big",
+            ),
+        ];
+        for (body, expected) in cases {
+            let error = validate_answer(&body).unwrap_err();
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+            assert!(
+                error.message.contains(expected),
+                "expected {:?} to contain {:?}",
+                error.message,
+                expected
+            );
         }
     }
 
