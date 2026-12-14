@@ -83,6 +83,13 @@
           "misconception"
         ]
       }
+    },
+    "alsoTests": {
+      "description": "n_… ids of concepts from earlier lessons (any course) this question also tests, exactly as search_concepts, browse_concepts or open_concept returned them; the answer updates them on the map too. At least one quiz per lesson carries one, unless no earlier lesson has a concept yet.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [

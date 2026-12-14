@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::anki::sync::{self, SyncOptions};
 use crate::js;
+use crate::knowledge;
 use crate::lesson::artifact;
 use crate::lesson::reference::{self, CompileReferenceOptions};
 use crate::sessions::{invalid_type, issue};
@@ -17,6 +18,8 @@ use crate::tools::util::{self, course_dir, current_lesson, fail, to_rel};
 use crate::tools::{ToolDef, ToolFuture, ToolHost, ToolOutcome};
 
 const DESCRIPTION: &str = "Close the lesson: compile the reference sheet, write the learning record (for the teacher), optionally append to NOTES.md and sync Anki. If the lesson already has its record, only the reference sheet is refreshed (and Anki resynced).";
+
+const INTERLEAVE_RULE: &str = "Cannot close the lesson yet (interleaving rule): no answered quiz of this lesson also tests a concept from an earlier lesson. Ask one quiz whose question mixes this lesson's idea with a concept he studied earlier (same course preferably, any course allowed) and pass that concept's n_… id in the quiz's alsoTests (find it with search_concepts, browse_concepts or open_concept), then call finish_lesson again. The rule is waived only when no earlier lesson has a concept on the map.";
 
 /// The five input fields, in Node's schema order; the last one is optional.
 const FIELDS: [(&str, bool); 5] = [
@@ -92,6 +95,12 @@ async fn run_tool(input: Value, host: &dyn ToolHost) -> ToolOutcome {
         return fail(
             "No lesson artifact yet: nothing to finish. Get the plan approved with propose_plan first.",
         );
+    }
+    if js::js_string(config.get("kind")) == "teach"
+        && lesson.as_ref().is_some_and(|lesson| lesson.record.is_none())
+        && let Err(message) = interleave_gate(host)
+    {
+        return fail(message);
     }
 
     let rec_dir = course.join("learning-records");
@@ -206,6 +215,42 @@ async fn run_tool(input: Value, host: &dyn ToolHost) -> ToolOutcome {
     auto_map(host, abs.as_deref());
     host.emit(json!({ "kind": "finish", "result": result.clone() }));
     util::json(&Value::Object(result))
+}
+
+/// D2: a teach lesson closes only after one answered quiz also tested a concept of an earlier
+/// lesson; waived when no map node lives outside this lesson, or when the map cannot be read.
+fn interleave_gate(host: &dyn ToolHost) -> Result<(), String> {
+    let Some(own) = util::lesson_key_prefix(host) else {
+        return Ok(());
+    };
+    let tagged = util::lesson_progress(host).into_iter().any(|record| {
+        matches!(
+            record.get("kind").and_then(Value::as_str),
+            Some("probe" | "predict" | "check")
+        ) && record.get("correct").is_some()
+            && record
+                .get("nodeRefs")
+                .and_then(Value::as_array)
+                .is_some_and(|refs| {
+                    refs.iter()
+                        .filter_map(Value::as_str)
+                        .any(|key| key.contains('#') && !key.starts_with(&own))
+                })
+    });
+    if tagged {
+        return Ok(());
+    }
+    if let Ok(map) = knowledge::build_knowledge_map(host.data_root())
+        && map.nodes.iter().any(|node| {
+            node.json
+                .get("key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| !key.starts_with(&own))
+        })
+    {
+        return Err(INTERLEAVE_RULE.to_string());
+    }
+    Ok(())
 }
 
 /// Node's numbering loop: the lesson's own number when it is free, else `max + 1`, retried like `wx`.
@@ -585,6 +630,118 @@ mod tests {
         );
         // Node emits the notice before the finish item, and the close still succeeds.
         assert_eq!(items.last().expect("one item")["kind"], json!("finish"));
+    }
+
+    fn seed_progress(host: &FakeHost, lines: &[&str]) {
+        let path = host.data_root().join("courses/demo/progress.jsonl");
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create progress dir");
+        }
+        let mut body = lines.join("\n");
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        fs::write(path, body).expect("seed progress");
+    }
+
+    #[tokio::test]
+    async fn a_lesson_with_an_earlier_concept_and_no_tagged_quiz_is_refused() {
+        let host = approved_lesson(teach(false));
+        host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        let out = host.call(&TOOL, fin()).await;
+        assert!(out.is_error);
+        assert!(out.text.contains("interleaving rule"), "{}", out.text);
+        assert!(out.text.contains("alsoTests"), "{}", out.text);
+        let rec_dir = host.data_root().join("courses/demo/learning-records");
+        assert!(
+            !rec_dir.exists() || fs::read_dir(&rec_dir).expect("read dir").count() == 0,
+            "no learning record written before gate"
+        );
+        assert!(host.maps().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_untagged_or_own_lesson_quiz_does_not_count() {
+        let host = approved_lesson(teach(false));
+        host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        seed_progress(
+            &host,
+            &[
+                r#"{"lessonSlug":"il-primo-passo","nodeRefs":["N1"],"kind":"check","question":"Q?","correct":true,"at":"2026-01-01T00:00:00Z","sessionId":"s","course":"demo"}"#,
+                r#"{"lessonSlug":"il-primo-passo","nodeRefs":["N1","demo/il-primo-passo#prima-cosa"],"kind":"check","question":"Q?","correct":true,"at":"2026-01-01T00:00:00Z","sessionId":"s","course":"demo"}"#,
+            ],
+        );
+        let out = host.call(&TOOL, fin()).await;
+        assert!(out.is_error);
+        assert!(out.text.contains("interleaving rule"), "{}", out.text);
+    }
+
+    #[tokio::test]
+    async fn one_tagged_quiz_unlocks_the_close() {
+        let host = approved_lesson(teach(false));
+        host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        seed_progress(
+            &host,
+            &[
+                r#"{"lessonSlug":"il-primo-passo","nodeRefs":["N1","demo/base#alpha"],"kind":"check","question":"Q?","correct":false,"at":"2026-01-01T00:00:00Z","sessionId":"s","course":"demo"}"#,
+            ],
+        );
+        let out = host.call(&TOOL, fin()).await;
+        assert!(!out.is_error, "{}", out.text);
+        let result: Value = serde_json::from_str(&out.text).expect("a JSON result");
+        assert_eq!(
+            result["recordPath"],
+            json!("courses/demo/learning-records/0001-il-primo-passo-acquisito.md")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tagged_quiz_of_another_lesson_does_not_count() {
+        let host = approved_lesson(teach(false));
+        host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        seed_progress(
+            &host,
+            &[
+                r#"{"lessonSlug":"base","nodeRefs":["N1","demo/base#alpha"],"kind":"check","question":"Q?","correct":false,"at":"2026-01-01T00:00:00Z","sessionId":"s","course":"demo"}"#,
+            ],
+        );
+        let out = host.call(&TOOL, fin()).await;
+        assert!(out.is_error);
+        assert!(out.text.contains("interleaving rule"), "{}", out.text);
+    }
+
+    #[tokio::test]
+    async fn the_first_lesson_anywhere_closes_without_a_tagged_quiz() {
+        let host = approved_lesson(teach(false));
+        let out = host.call(&TOOL, fin()).await;
+        assert!(!out.is_error, "{}", out.text);
+    }
+
+    #[tokio::test]
+    async fn practice_sessions_are_never_gated() {
+        let host = FakeHost::new(json!({
+            "kind": "practice",
+            "course": "demo",
+            "model": "haiku",
+            "ankiOptIn": false
+        }));
+        host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        let out = host.call(&TOOL, fin()).await;
+        assert!(!out.is_error, "{}", out.text);
+    }
+
+    #[tokio::test]
+    async fn an_already_closed_lesson_refreshes_without_the_gate() {
+        let host = approved_lesson(teach(false));
+        assert!(!host.call(&TOOL, fin()).await.is_error);
+        host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        let again = host.call(&TOOL, fin()).await;
+        assert!(!again.is_error, "{}", again.text);
+        let result: Value = serde_json::from_str(&again.text).expect("a JSON result");
+        assert_eq!(
+            result["message"],
+            json!("already closed: reference refreshed")
+        );
     }
 
     #[tokio::test]

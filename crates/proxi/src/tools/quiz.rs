@@ -2,6 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::concepts;
 use crate::js;
 use crate::lesson::artifact;
 use crate::sessions::{invalid_type, issue};
@@ -140,6 +141,28 @@ fn validate(input: &Value) -> Result<Value, Vec<String>> {
                     }
                 }
                 data.insert("misconceptions".to_string(), Value::Array(clean));
+            }
+        }
+    }
+
+    if let Some(also_tests) = object.get("alsoTests") {
+        match also_tests.as_array() {
+            None => issues.push(issue(
+                "alsoTests",
+                &invalid_type("array", Some(also_tests)),
+            )),
+            Some(items) => {
+                let mut clean = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    match item {
+                        Value::String(_) => clean.push(item.clone()),
+                        other => issues.push(issue(
+                            &format!("alsoTests.{index}"),
+                            &invalid_type("string", Some(other)),
+                        )),
+                    }
+                }
+                data.insert("alsoTests".to_string(), Value::Array(clean));
             }
         }
     }
@@ -291,6 +314,26 @@ async fn quiz(input: Value, host: &dyn ToolHost) -> ToolOutcome {
         return util::fail(format!("Invalid quiz: {}. Fix and call again.", errs.join("; ")));
     }
 
+    let also_ids = as_strings(input.get("alsoTests"));
+    let also = if also_ids.is_empty() {
+        Vec::new()
+    } else {
+        let own = util::lesson_key_prefix(host);
+        let data_root = host.data_root().to_path_buf();
+        match tokio::task::spawn_blocking(move || {
+            let cat = concepts::load_catalog(&data_root);
+            concepts::resolve_earlier_concepts(&cat, &also_ids, own.as_deref())
+        })
+        .await
+        {
+            Ok(Ok(keys)) => keys,
+            Ok(Err(message)) => {
+                return util::fail(format!("Invalid quiz: {message}. Fix and call again."));
+            }
+            Err(error) => return util::fail(error.to_string()),
+        }
+    };
+
     let options = option_list(&input);
     let display_order = Value::Array(shuffled(options.len()).into_iter().map(|i| json!(i)).collect());
     let answer = match host.request(json!({
@@ -306,7 +349,7 @@ async fn quiz(input: Value, host: &dyn ToolHost) -> ToolOutcome {
     };
 
     let result = util::grade_quiz(&input, &answer);
-    if let Err(message) = log_progress(&input, &result, host) {
+    if let Err(message) = log_progress(&input, &result, &also, host) {
         return util::fail(message);
     }
     util::recompute_plan(host);
@@ -344,7 +387,12 @@ async fn quiz(input: Value, host: &dyn ToolHost) -> ToolOutcome {
 
 /// The progress record Node writes after a grade; absent values are left out, as JSON.stringify does.
 /// An append failure rejects the call, like Node's `appendFileSync`.
-fn log_progress(input: &Value, result: &Value, host: &dyn ToolHost) -> Result<(), String> {
+fn log_progress(
+    input: &Value,
+    result: &Value,
+    also: &[String],
+    host: &dyn ToolHost,
+) -> Result<(), String> {
     let mut record = Map::new();
     if let Some(path) = host.lesson_path() {
         record.insert(
@@ -352,10 +400,11 @@ fn log_progress(input: &Value, result: &Value, host: &dyn ToolHost) -> Result<()
             json!(artifact::slug_of_lesson(&path)),
         );
     }
-    let node_refs = match input.get("nodeId") {
+    let mut node_refs = match input.get("nodeId") {
         Some(node) => vec![node.clone()],
         None => Vec::new(),
     };
+    node_refs.extend(also.iter().cloned().map(Value::String));
     record.insert("nodeRefs".to_string(), Value::Array(node_refs));
     record.insert("kind".to_string(), input["kind"].clone());
     record.insert("question".to_string(), input["question"].clone());
@@ -626,11 +675,24 @@ mod tests {
                 "options: Too small: expected array to have >=2 items".to_string(),
             ])
         );
+        assert_eq!(
+            (TOOL.validate)(&with(quiz_in(), json!({"alsoTests": "n_x"}))),
+            Err(vec![
+                "alsoTests: Invalid input: expected array, received string".to_string(),
+            ])
+        );
+        assert_eq!(
+            (TOOL.validate)(&with(quiz_in(), json!({"alsoTests": [5]}))),
+            Err(vec![
+                "alsoTests.0: Invalid input: expected string, received number".to_string(),
+            ])
+        );
     }
 
     #[test]
     fn the_validator_drops_unknown_keys_and_keeps_schema_order() {
         let data = (TOOL.validate)(&json!({
+            "alsoTests": ["n_a"],
             "correctAnswer": "B",
             "extra": 1,
             "explanation": "e",
@@ -641,7 +703,7 @@ mod tests {
         .expect("valid");
         assert_eq!(
             serde_json::to_string(&data).unwrap(),
-            r#"{"kind":"probe","question":"Q?","options":[{"label":"A","value":"a"},{"label":"B"}],"explanation":"e","correctAnswer":"B"}"#
+            r#"{"kind":"probe","question":"Q?","options":[{"label":"A","value":"a"},{"label":"B"}],"explanation":"e","correctAnswer":"B","alsoTests":["n_a"]}"#
         );
     }
 
@@ -656,5 +718,157 @@ mod tests {
             file["required"],
             json!(["kind", "question", "options", "explanation", "correctAnswer"])
         );
+        let last_prop = file["properties"]
+            .as_object()
+            .expect("properties object")
+            .keys()
+            .last()
+            .map(String::as_str);
+        assert_eq!(last_prop, Some("alsoTests"));
+    }
+
+    #[tokio::test]
+    async fn also_tests_logs_the_earlier_key_and_a_wrong_answer_misses_it() {
+        let host = FakeHost::with_lesson(config(), DAG);
+        host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        host.write_concepts(&[("n_base", "demo/0009-base", "alpha")]);
+        host.queue_answer(json!({"selected": ["A"], "dontKnow": false}));
+
+        let out = host
+            .call(
+                &TOOL,
+                with(
+                    quiz_in(),
+                    json!({"kind": "check", "nodeId": "N1", "alsoTests": ["n_base"]}),
+                ),
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(
+            host.progress()[0]["nodeRefs"],
+            json!(["N1", "demo/base#alpha"])
+        );
+
+        let map = crate::knowledge::build_knowledge_map(host.data_root()).expect("map");
+        let node = map
+            .nodes
+            .iter()
+            .find(|n| n.json.get("key").and_then(Value::as_str) == Some("demo/base#alpha"))
+            .expect("demo/base#alpha node");
+        assert_eq!(node.status, crate::knowledge::Status::Missed);
+    }
+
+    #[tokio::test]
+    async fn also_tests_reaches_a_concept_of_another_course() {
+        let host = FakeHost::with_lesson(config(), DAG);
+        host.write_lesson_doc("other", "0001-fuori.html", "fuori", &["beta"]);
+        host.write_concepts(&[("n_fuori", "other/0001-fuori", "beta")]);
+        host.queue_answer(json!({"selected": ["A"], "dontKnow": false}));
+
+        let first = host
+            .call(
+                &TOOL,
+                with(
+                    quiz_in(),
+                    json!({"kind": "check", "nodeId": "N1", "alsoTests": ["n_fuori"]}),
+                ),
+            )
+            .await;
+        assert!(!first.is_error, "{}", first.text);
+        assert_eq!(
+            host.progress()[0]["nodeRefs"],
+            json!(["N1", "other/fuori#beta"])
+        );
+        assert!(host.data_root().join("courses/demo/progress.jsonl").exists());
+        assert!(!host.data_root().join("courses/other/progress.jsonl").exists());
+
+        let map = crate::knowledge::build_knowledge_map(host.data_root()).expect("map");
+        let node = map
+            .nodes
+            .iter()
+            .find(|n| n.json.get("key").and_then(Value::as_str) == Some("other/fuori#beta"))
+            .expect("other/fuori#beta node");
+        assert_eq!(node.status, crate::knowledge::Status::Missed);
+
+        host.queue_answer(json!({"selected": ["B"], "dontKnow": false, "confidence": 90}));
+        let second = host
+            .call(
+                &TOOL,
+                with(
+                    quiz_in(),
+                    json!({"kind": "check", "nodeId": "N1", "alsoTests": ["n_fuori"]}),
+                ),
+            )
+            .await;
+        assert!(!second.is_error, "{}", second.text);
+
+        let map = crate::knowledge::build_knowledge_map(host.data_root()).expect("map");
+        let node = map
+            .nodes
+            .iter()
+            .find(|n| n.json.get("key").and_then(Value::as_str) == Some("other/fuori#beta"))
+            .expect("other/fuori#beta node");
+        assert_eq!(node.status, crate::knowledge::Status::Solid);
+        assert_eq!(node.json["attempts"], json!(2));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_also_tests_id_is_rejected_before_the_card() {
+        let host = FakeHost::with_lesson(config(), DAG);
+        let out = host
+            .call(
+                &TOOL,
+                with(
+                    quiz_in(),
+                    json!({"kind": "check", "nodeId": "N1", "alsoTests": ["n_zzz"]}),
+                ),
+            )
+            .await;
+        assert!(out.is_error, "{}", out.text);
+        assert!(
+            out.text
+                .starts_with("Invalid quiz: alsoTests: unknown concept id \"n_zzz\""),
+            "{}",
+            out.text
+        );
+        assert!(out.text.contains("search_concepts"), "{}", out.text);
+        assert!(host.requests().is_empty());
+        assert!(host.progress().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_concept_born_in_this_lesson_is_rejected() {
+        let host = FakeHost::with_lesson(config(), DAG);
+        let abs = host.data_root().join(host.lesson_path().expect("a lesson"));
+        crate::lesson::doc::append_node(crate::lesson::doc::AppendOptions {
+            lesson_path: Some(abs.to_string_lossy().into_owned()),
+            slug: None,
+            node: json!({
+                "nodeId": "prima-cosa",
+                "title": "La prima cosa",
+                "tier": "unconditional-truth",
+                "content": "<p>vero</p>",
+            }),
+            base_dir: Some(host.data_root().to_string_lossy().into_owned()),
+        })
+        .expect("append node");
+        host.write_concepts(&[("n_here", "demo/0001-il-primo-passo", "prima-cosa")]);
+
+        let out = host
+            .call(
+                &TOOL,
+                with(
+                    quiz_in(),
+                    json!({"kind": "check", "nodeId": "N1", "alsoTests": ["n_here"]}),
+                ),
+            )
+            .await;
+        assert!(out.is_error, "{}", out.text);
+        assert!(
+            out.text.contains("has no node in an earlier lesson"),
+            "{}",
+            out.text
+        );
+        assert!(host.requests().is_empty());
     }
 }
