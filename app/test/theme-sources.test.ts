@@ -207,3 +207,28 @@ test("lesson template: quiz and error literals live only in the token blocks (or
   for (const lit of ["#b91c1c", "#10b981", "#ef4444"]) assert.ok(!rest.toLowerCase().includes(lit), `${lit} outside the token blocks`);
   assert.match(rest, /\.katex-error\s*\{[^}]*var\(--quiz-err\)/, "KaTeX errors use the readable error token");
 });
+
+test("lesson template: ordering and fill-in controls use only theme tokens", () => {
+  const html = read("../../assets/lesson-template.html");
+  const css = html.slice(html.indexOf("<style>") + "<style>".length, html.indexOf("</style>"));
+  let count = 0;
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/quiz-order|quiz-blank|quiz-check|quiz-solution|is-partial-banner/.test(selector)) continue;
+    count++;
+    assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(body), `colour literal in ${selector.trim()}`);
+    for (const decl of body.split(";")) {
+      const colon = decl.indexOf(":");
+      if (colon < 0) continue;
+      const prop = decl.slice(0, colon).trim().toLowerCase();
+      const val = decl.slice(colon + 1).trim();
+      if (/^(color|background|background-color|border|border-color|border-left|outline)$/.test(prop)) {
+        assert.ok(val.includes("var(--"), `${prop}: ${val} in ${selector.trim()} must use var(--`);
+      }
+    }
+  }
+  assert.ok(count >= 10, `expected at least 10 quiz rules, got ${count}`);
+  assert.ok(html.includes("// proxi-quiz-types: ordering fill-in"));
+  assert.ok(html.includes("function initOrderingQuiz"));
+  assert.ok(html.includes("function initFillInQuiz"));
+  assert.ok(html.includes('getAttribute("data-quiz-type")'));
+});

@@ -121,6 +121,11 @@ values, and the status board draws one dot per node coloured by it.
 `ankiParams` is optional: one card per node at most, and most nodes get none. Read
 [`anki-cards.md`](anki-cards.md) before writing it.
 
+`quiz.type` is optional. Absent or `"mcq"`: multiple choice (`options`, `correctIndex`, `correctAnswer`).
+`"ordering"`: `steps`, at least 2, in their correct order (the lesson shuffles them; all in place = corretta, at least half = parziale).
+`"fill-in"`: `text` with `___` for each blank and `blanks`, the accepted answers of each blank in order (case, accents and extra spaces
+are ignored). The standalone lesson grades both by itself; nothing is recorded.
+
 ---
 
 ## Question types

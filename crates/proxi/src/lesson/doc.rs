@@ -15,6 +15,8 @@ pub const ISLAND_OPEN: &str = "<script type=\"application/json\" id=\"lesson-dat
 pub const SCRIPT_CLOSE: &str = "</script>";
 pub const INJECTION_POINT: &str = "<!-- NODES_INJECTION_POINT -->";
 pub const TEMPLATE_REL: &str = "assets/lesson-template.html";
+/// The template's quiz controllers carry this comment: a lesson file without it predates ordering and fill-in.
+pub const QUIZ_TYPES_MARKER: &str = "proxi-quiz-types: ordering fill-in";
 
 /// Reads the embedded lesson document out of a lesson artifact's data island.
 /// `Ok(None)` means no island: a hand-authored lesson, not an artifact.
@@ -309,6 +311,12 @@ pub fn append_node(o: AppendOptions) -> Result<AppendResult, String> {
     if !o.node.is_object() {
         return Err("Invalid node payload: expected a JSON object".to_string());
     }
+    if let Some(quiz) = o.node.get("quiz")
+        && quiz.get("type").is_some()
+        && let Err(issues) = crate::tools::node::validate_quiz(quiz)
+    {
+        return Err(format!("Invalid node payload: {}", issues.join("; ")));
+    }
     let mut node = o.node;
 
     node["capturedAt"] = Value::String(iso_now());
@@ -356,6 +364,30 @@ pub fn append_node(o: AppendOptions) -> Result<AppendResult, String> {
     let node = &doc["nodes"][index];
     let node_html = render::render_node_html(node, index)?;
     let node_id = node.get("nodeId").cloned();
+
+    let needs_controllers = matches!(
+        doc["nodes"][index]
+            .get("quiz")
+            .and_then(|q| q.get("type"))
+            .and_then(Value::as_str),
+        Some("ordering" | "fill-in")
+    );
+    if needs_controllers && !raw.contains(QUIZ_TYPES_MARKER) {
+        let template = load_template(&base, &crate::data_root::repo_root())?;
+        if !template.contains(QUIZ_TYPES_MARKER) {
+            return Err(format!(
+                "Cannot add an ordering or fill-in question to {file_path}: the lesson template ({TEMPLATE_REL}) has no controllers for them. Update it, or delete the data folder's copy of it."
+            ));
+        }
+        let html = render_full_lesson(&doc, &template)?;
+        fs::write(Path::new(&file_path), html).map_err(|e| e.to_string())?;
+        return Ok(AppendResult {
+            file_path,
+            node_count: doc["nodes"].as_array().expect("validated nodes").len(),
+            node_id,
+            node: doc["nodes"][index].clone(),
+        });
+    }
 
     let mut updated_html = raw;
     let mut replaced = false;
@@ -1469,5 +1501,129 @@ mod tests {
             err,
             format!("Corrupted lesson file: missing #lesson-data island in {null_path}")
         );
+    }
+
+    fn ordering_node(steps: Value) -> Value {
+        json!({
+            "nodeId": "ord",
+            "title": "Ordine",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "Q",
+                "type": "ordering",
+                "steps": steps,
+                "explanation": "e"
+            }
+        })
+    }
+
+    #[test]
+    fn append_rejects_a_malformed_typed_quiz_with_the_write_node_issues() {
+        let tmp = temp_dir("append-bad-quiz");
+        let init = init_lesson(&init_options(&tmp.0, "T", "Titolo")).expect("init");
+        let before = fs::read(&init.file_path).expect("read before");
+
+        let bad_node = ordering_node(json!(["a"]));
+        let expected_issues = crate::tools::node::validate_quiz(&bad_node["quiz"])
+            .expect_err("malformed quiz")
+            .join("; ");
+        let err = append_node(append_options(&tmp.0, &init.file_path, bad_node))
+            .expect_err("append should fail");
+        assert_eq!(err, format!("Invalid node payload: {expected_issues}"));
+        assert_eq!(fs::read(&init.file_path).expect("read after"), before);
+    }
+
+    #[test]
+    fn append_patches_a_current_lesson_in_place() {
+        let tmp = temp_dir("append-patch");
+        let init = init_lesson(&init_options(&tmp.0, "T", "Titolo")).expect("init");
+        let mut raw = fs::read_to_string(&init.file_path).expect("read");
+        raw.push_str("<!-- sentinel -->");
+        fs::write(&init.file_path, raw).expect("write sentinel");
+
+        append_node(append_options(
+            &tmp.0,
+            &init.file_path,
+            ordering_node(json!(["a", "b", "c"])),
+        ))
+        .expect("append ordering");
+
+        let updated = fs::read_to_string(&init.file_path).expect("read updated");
+        assert!(updated.contains("<!-- sentinel -->"));
+        assert_eq!(updated.matches(QUIZ_TYPES_MARKER).count(), 1);
+    }
+
+    #[test]
+    fn append_regenerates_a_lesson_made_before_the_quiz_controllers() {
+        let tmp = temp_dir("append-regen");
+        let assets = tmp.0.join("assets");
+        fs::create_dir_all(&assets).expect("assets dir");
+        let override_template = assets.join("lesson-template.html");
+        fs::write(
+            &override_template,
+            "<html><body><!-- LESSON_TITLE_SLOT --><main><!-- NODES_INJECTION_POINT --></main><!-- DATA_ISLAND_SLOT --></body></html>",
+        )
+        .expect("write minimal template");
+
+        let init = init_lesson(&init_options(&tmp.0, "T", "Titolo")).expect("init");
+        append_node(append_options(
+            &tmp.0,
+            &init.file_path,
+            json!({"nodeId": "n1", "title": "Primo", "tier": "axiom", "content": "uno"}),
+        ))
+        .expect("append n1");
+        let mid = fs::read_to_string(&init.file_path).expect("read mid");
+        assert!(!mid.contains(QUIZ_TYPES_MARKER));
+
+        fs::remove_file(&override_template).expect("remove override");
+        append_node(append_options(
+            &tmp.0,
+            &init.file_path,
+            ordering_node(json!(["a", "b", "c"])),
+        ))
+        .expect("append ordering");
+
+        let updated = fs::read_to_string(&init.file_path).expect("read updated");
+        assert!(updated.contains(QUIZ_TYPES_MARKER));
+        assert!(updated.contains("function initOrderingQuiz"));
+        assert!(updated.contains("id=\"node-n1\""));
+        assert!(updated.contains("id=\"node-ord\""));
+        assert!(!updated.contains("<main><"));
+        let doc = parse_lesson_document(&updated)
+            .expect("island parses")
+            .expect("island exists");
+        assert_eq!(doc["nodes"].as_array().expect("nodes").len(), 2);
+    }
+
+    #[test]
+    fn append_refuses_a_typed_quiz_when_the_template_lacks_the_controllers() {
+        let tmp = temp_dir("append-stale-template");
+        let assets = tmp.0.join("assets");
+        fs::create_dir_all(&assets).expect("assets dir");
+        fs::write(
+            assets.join("lesson-template.html"),
+            "<html><body><!-- LESSON_TITLE_SLOT --><main><!-- NODES_INJECTION_POINT --></main><!-- DATA_ISLAND_SLOT --></body></html>",
+        )
+        .expect("write minimal template");
+
+        let init = init_lesson(&init_options(&tmp.0, "T", "Titolo")).expect("init");
+        let before = fs::read(&init.file_path).expect("read before");
+
+        let err = append_node(append_options(
+            &tmp.0,
+            &init.file_path,
+            ordering_node(json!(["a", "b", "c"])),
+        ))
+        .expect_err("refuse stale template");
+        assert!(err.contains("has no controllers"), "got {err}");
+        assert_eq!(fs::read(&init.file_path).expect("read after"), before);
+    }
+
+    #[test]
+    fn the_repo_template_carries_the_quiz_types_marker() {
+        let tmp = temp_dir("repo-template-marker");
+        let template = load_template(&as_string(&tmp.0), &repo_root()).expect("load repo template");
+        assert_eq!(template.matches(QUIZ_TYPES_MARKER).count(), 1);
     }
 }
