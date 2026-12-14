@@ -657,9 +657,18 @@ fn ordering_refine(
     }
     match steps {
         Some(steps) if steps.len() >= 2 => {
+            let mut seen: Vec<(&str, usize)> = Vec::with_capacity(steps.len());
             for (i, step) in steps.iter().enumerate() {
-                if js::js_trim(text(Some(step))).is_empty() {
+                let trimmed = js::js_trim(text(Some(step)));
+                if trimmed.is_empty() {
                     issues.push(&format!("{path}.steps.{i}"), "must not be blank");
+                } else if let Some(&(_, j)) = seen.iter().find(|&&(prev, _)| prev == trimmed) {
+                    issues.push(
+                        &format!("{path}.steps.{i}"),
+                        &format!("duplicates step {j}: every step must be distinct"),
+                    );
+                } else {
+                    seen.push((trimmed, i));
                 }
             }
         }
@@ -2262,6 +2271,10 @@ mod tests {
             (
                 json!({"question": "Q", "type": "ordering", "steps": ["a", "  "], "explanation": "e"}),
                 vec!["node.quiz.steps.1: must not be blank"],
+            ),
+            (
+                json!({"question": "Q", "type": "ordering", "steps": ["x = 1", "y = 2", " x = 1 "], "explanation": "e"}),
+                vec!["node.quiz.steps.2: duplicates step 0: every step must be distinct"],
             ),
             (
                 json!({"question": "Q", "type": "ordering", "options": ["a", "b"], "steps": ["a", "b"], "explanation": "e"}),

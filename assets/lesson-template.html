@@ -1143,7 +1143,12 @@
             if (next) list.insertBefore(next, item);
           }
           updateBounds();
-          btn.focus();
+          if (!btn.disabled) {
+            btn.focus();
+          } else {
+            const other = item.querySelector(btn.classList.contains("quiz-order-up") ? ".quiz-order-down" : ".quiz-order-up");
+            if (other) other.focus();
+          }
         });
 
         if (checkBtn) {

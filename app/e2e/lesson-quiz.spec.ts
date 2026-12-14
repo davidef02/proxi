@@ -97,6 +97,7 @@ test("ordering: the right order is corretta, 3 of 5 is parziale with the misplac
   await items.nth(1).locator(".quiz-order-up").focus();
   await page.keyboard.press("Enter");
   expect(await order()).toEqual([initialOrder[1], initialOrder[0], ...initialOrder.slice(2)]);
+  await expect(items.nth(0).locator(".quiz-order-down")).toBeFocused();
 
   await solve();
   expect(await order()).toEqual([0, 1, 2, 3, 4]);
