@@ -749,7 +749,15 @@ test("fill-in dock: typed blanks go to the tutor, the grade lands", async ({ pag
   );
   const dock = page.locator("[data-dock]");
   await expect(dock.locator(".katex")).toHaveCount(1);
-  await dock.getByLabel("Spazio 1").fill("diffonde");
+  const firstText = dock.locator(".prose-inline").first();
+  await expect(firstText.locator("> div")).toHaveCSS("display", "inline");
+  const firstInput = dock.getByLabel("Spazio 1");
+  const textBox = await firstText.boundingBox();
+  const inputBox = await firstInput.boundingBox();
+  expect(textBox).not.toBeNull();
+  expect(inputBox).not.toBeNull();
+  expect(Math.abs(inputBox!.y - textBox!.y)).toBeLessThan(inputBox!.height);
+  await firstInput.fill("diffonde");
   const second = dock.getByLabel("Spazio 2");
   await second.fill("lunghezza d'onda");
   await second.press("Enter");
@@ -757,6 +765,13 @@ test("fill-in dock: typed blanks go to the tutor, the grade lands", async ({ pag
   await expect(page.getByText("In attesa di correzione")).toBeVisible();
   await expect(page.getByTestId("quiz-blank")).toHaveCount(2);
   await expect(page.locator(".katex")).toHaveCount(1);
+  const cardInline = page.locator("section .prose-inline").first();
+  await expect(cardInline.locator("> div")).toHaveCSS("display", "inline");
+  const cardTextBox = await cardInline.boundingBox();
+  const cardBlankBox = await page.getByTestId("quiz-blank").first().boundingBox();
+  expect(cardTextBox).not.toBeNull();
+  expect(cardBlankBox).not.toBeNull();
+  expect(Math.abs(cardBlankBox!.y - cardTextBox!.y)).toBeLessThan(cardBlankBox!.height);
 
   await send(
     page,

@@ -101,7 +101,7 @@ export function FillInInput({
 }) {
   const segments = splitBlanks(text);
   return (
-    <p className="mt-3 whitespace-pre-wrap font-prose text-[15px] leading-9">
+    <div className="mt-3 whitespace-pre-wrap font-prose text-[15px] leading-9">
       {segments.map((seg, i) => (
         <Fragment key={i}>
           {seg && <Markdown text={seg} inline className="sm" />}
@@ -117,7 +117,7 @@ export function FillInInput({
           )}
         </Fragment>
       ))}
-    </p>
+    </div>
   );
 }
 

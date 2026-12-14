@@ -47,7 +47,7 @@ export function QuizCard({ item }: { item: QuizItem }) {
             {result.blanks && (
               <>
                 <p className="text-[11px] text-muted-foreground">Le tue risposte</p>
-                <p className="whitespace-pre-wrap font-prose text-sm">
+                <div className="whitespace-pre-wrap font-prose text-sm">
                   {splitBlanks(input.text ?? "").map((seg, i, arr) => (
                     <Fragment key={i}>
                       {seg && <Markdown text={seg} inline className="sm" />}
@@ -58,7 +58,7 @@ export function QuizCard({ item }: { item: QuizItem }) {
                       )}
                     </Fragment>
                   ))}
-                </p>
+                </div>
               </>
             )}
             {result.outcome && result.outcome !== "correct" && (

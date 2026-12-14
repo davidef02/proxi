@@ -55,7 +55,7 @@ export function Markdown({
     return (
       <>
         {lead}
-        <span className={`prose-lh ${className}`}>
+        <span className={`prose-lh prose-inline ${className}`}>
           <Streamdown
             mode={streaming ? "streaming" : "static"}
             parseIncompleteMarkdown={streaming}
