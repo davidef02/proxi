@@ -450,3 +450,211 @@ fn help_lists_lesson() {
     assert!(output.status.success());
     assert!(text(&output.stdout).contains("lesson"));
 }
+
+#[test]
+fn append_validates_typed_quizzes_like_write_node() {
+    use serde_json::json;
+
+    let t = common::temp_dir("lesson-typed-quiz-validation");
+    let data = t.0.join("data");
+    let cwd = t.0.join("cwd");
+    fs::create_dir_all(&cwd).expect("create cwd");
+
+    let run = run_lesson(&data, &cwd, &["init", "--topic", "A"], None);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+
+    let valid_nodes = [
+        (
+            "ord.json",
+            json!({
+                "nodeId": "ord",
+                "title": "Ordine",
+                "tier": "derivation",
+                "content": "x",
+                "quiz": {
+                    "question": "In che ordine?",
+                    "type": "ordering",
+                    "steps": ["uno", "due", "tre"],
+                    "explanation": "e"
+                }
+            }),
+        ),
+        (
+            "fill.json",
+            json!({
+                "nodeId": "fill",
+                "title": "Spazi",
+                "tier": "derivation",
+                "content": "y",
+                "quiz": {
+                    "question": "Completa",
+                    "type": "fill-in",
+                    "text": "Una ___ associa un ___.",
+                    "blanks": [["funzione"], ["valore", "output"]],
+                    "explanation": "e"
+                }
+            }),
+        ),
+    ];
+
+    for (name, node) in &valid_nodes {
+        assert!(
+            proxi::tools::node::validate(&json!({"planNode": "N1", "node": node})).is_ok(),
+            "{name} should pass write_node validation"
+        );
+        fs::write(data.join(name), serde_json::to_string(node).unwrap()).expect("write payload");
+        let run = run_lesson(
+            &data,
+            &cwd,
+            &[
+                "append",
+                "--lesson",
+                "lessons/0001-a.html",
+                "--node-file",
+                name,
+            ],
+            None,
+        );
+        assert_eq!(run.code, 0, "{name}: {}", run.stderr);
+    }
+
+    let lesson_file = data.join("lessons/0001-a.html");
+    let before = fs::read(&lesson_file).expect("read lesson");
+
+    let invalid_nodes = [
+        json!({
+            "nodeId": "bad-ord-1",
+            "title": "Ordine",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "In che ordine?",
+                "type": "ordering",
+                "steps": ["solo"],
+                "explanation": "e"
+            }
+        }),
+        json!({
+            "nodeId": "bad-ord-2",
+            "title": "Ordine",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "In che ordine?",
+                "type": "ordering",
+                "explanation": "e"
+            }
+        }),
+        json!({
+            "nodeId": "bad-fill",
+            "title": "Spazi",
+            "tier": "derivation",
+            "content": "y",
+            "quiz": {
+                "question": "Completa",
+                "type": "fill-in",
+                "text": "La ___ e il ___",
+                "blanks": [["x"]],
+                "explanation": "e"
+            }
+        }),
+    ];
+
+    for (idx, node) in invalid_nodes.iter().enumerate() {
+        let issues = proxi::tools::node::validate_quiz(&node["quiz"]).unwrap_err();
+        assert_eq!(
+            proxi::tools::node::validate(&json!({"planNode": "N1", "node": node})).unwrap_err(),
+            issues,
+            "case {idx}"
+        );
+        let name = format!("bad-{idx}.json");
+        fs::write(data.join(&name), serde_json::to_string(node).unwrap()).expect("write bad");
+        let run = run_lesson(
+            &data,
+            &cwd,
+            &[
+                "append",
+                "--lesson",
+                "lessons/0001-a.html",
+                "--node-file",
+                &name,
+            ],
+            None,
+        );
+        assert_eq!(run.code, 1, "case {idx}");
+        assert_eq!(run.stdout, "", "case {idx}");
+        assert_eq!(
+            run.stderr,
+            format!("Error: Invalid node payload: {}\n", issues.join("; ")),
+            "case {idx}"
+        );
+        assert_eq!(
+            fs::read(&lesson_file).expect("read after"),
+            before,
+            "case {idx}: lesson file changed"
+        );
+    }
+}
+
+#[test]
+fn append_regenerates_a_lesson_made_with_the_old_template() {
+    use serde_json::json;
+
+    let t = common::temp_dir("lesson-old-template-regen");
+    let data = t.0.join("data");
+    let cwd = t.0.join("cwd");
+    fs::create_dir_all(&cwd).expect("create cwd");
+    fs::create_dir_all(data.join("assets")).expect("create assets");
+
+    let old_template = common::repo_root()
+        .join("crates/proxi/tests/fixtures/lesson-template-before-quiz-types.html");
+    let override_template = data.join("assets/lesson-template.html");
+    fs::copy(&old_template, &override_template).expect("copy old template");
+
+    let run = run_lesson(&data, &cwd, &["init", "--topic", "Vecchia"], None);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+
+    let lesson_file = data.join("lessons/0001-vecchia.html");
+    let initial = fs::read_to_string(&lesson_file).expect("read initial");
+    assert!(!initial.contains(proxi::lesson::doc::QUIZ_TYPES_MARKER));
+
+    fs::remove_file(&override_template).expect("remove old template override");
+
+    let ord_node = json!({
+        "nodeId": "ord",
+        "title": "Ordine",
+        "tier": "derivation",
+        "content": "x",
+        "quiz": {
+            "question": "In che ordine?",
+            "type": "ordering",
+            "steps": ["uno", "due", "tre"],
+            "explanation": "e"
+        }
+    });
+    fs::write(data.join("ord.json"), serde_json::to_string(&ord_node).unwrap())
+        .expect("write ord.json");
+
+    let run = run_lesson(
+        &data,
+        &cwd,
+        &[
+            "append",
+            "--lesson",
+            "lessons/0001-vecchia.html",
+            "--node-file",
+            "ord.json",
+        ],
+        None,
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+
+    let updated = fs::read_to_string(&lesson_file).expect("read updated");
+    assert!(updated.contains(proxi::lesson::doc::QUIZ_TYPES_MARKER));
+    assert!(updated.contains("function initOrderingQuiz"));
+    assert!(updated.contains("id=\"node-ord\""));
+    let doc = proxi::lesson::doc::parse_lesson_document(&updated)
+        .expect("island parses")
+        .expect("island exists");
+    assert_eq!(doc["nodes"].as_array().expect("nodes").len(), 1);
+}
