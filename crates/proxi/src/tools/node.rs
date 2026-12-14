@@ -502,6 +502,22 @@ fn parse_anchor(value: &Value, path: &str, issues: &mut Issues) -> Value {
     Value::Object(out)
 }
 
+fn parse_case(value: &Value, path: &str, issues: &mut Issues) -> Value {
+    let mut out = Map::new();
+    let Some(object) = expect_object(Some(value), path, issues) else {
+        return Value::Object(out);
+    };
+    if let Some(text) = expect_string(object.get("text"), &format!("{path}.text"), issues) {
+        out.insert("text".to_string(), Value::String(text));
+    }
+    if let Some(category) =
+        expect_string(object.get("category"), &format!("{path}.category"), issues)
+    {
+        out.insert("category".to_string(), Value::String(category));
+    }
+    Value::Object(out)
+}
+
 fn parse_misconception(value: &Value, path: &str, issues: &mut Issues) -> Value {
     let mut out = Map::new();
     let Some(object) = expect_object(Some(value), path, issues) else {
@@ -560,13 +576,24 @@ fn parse_quiz(value: &Value, path: &str, issues: &mut Issues) -> Value {
     });
     let quiz_type = match object.get("type") {
         None => None,
-        Some(Value::String(s)) if matches!(s.as_str(), "mcq" | "ordering" | "fill-in") => {
+        Some(Value::String(s))
+            if matches!(
+                s.as_str(),
+                "mcq"
+                    | "ordering"
+                    | "fill-in"
+                    | "classification"
+                    | "short-answer"
+                    | "explain"
+                    | "find-error"
+            ) =>
+        {
             Some(s.clone())
         }
         _ => {
             issues.abort(
                 &format!("{path}.type"),
-                "Invalid option: expected one of \"mcq\"|\"ordering\"|\"fill-in\"",
+                "Invalid option: expected one of \"mcq\"|\"ordering\"|\"fill-in\"|\"classification\"|\"short-answer\"|\"explain\"|\"find-error\"",
             );
             None
         }
@@ -584,6 +611,20 @@ fn parse_quiz(value: &Value, path: &str, issues: &mut Issues) -> Value {
             .map(|(i, item)| string_array(item, &format!("{path}.{i}"), issues))
             .collect()
     });
+    let categories = object
+        .get("categories")
+        .map(|v| string_array(v, &format!("{path}.categories"), issues));
+    let cases: Option<Vec<Value>> = object.get("cases").map(|value| {
+        let path = format!("{path}.cases");
+        expect_array(Some(value), &path, issues)
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+            .map(|(i, item)| parse_case(item, &format!("{path}.{i}"), issues))
+            .collect()
+    });
+    let model_answer =
+        optional_string(object.get("modelAnswer"), &format!("{path}.modelAnswer"), issues);
 
     if let Some(question) = question {
         out.insert("question".to_string(), Value::String(question));
@@ -624,12 +665,30 @@ fn parse_quiz(value: &Value, path: &str, issues: &mut Issues) -> Value {
             Value::Array(blanks.iter().cloned().map(Value::Array).collect()),
         );
     }
+    if let Some(categories) = &categories {
+        out.insert("categories".to_string(), Value::Array(categories.clone()));
+    }
+    if let Some(cases) = &cases {
+        out.insert("cases".to_string(), Value::Array(cases.clone()));
+    }
+    if let Some(model_answer) = &model_answer {
+        out.insert(
+            "modelAnswer".to_string(),
+            Value::String(model_answer.clone()),
+        );
+    }
 
     let has_options = object.contains_key("options");
     if !issues.aborted {
         match quiz_type.as_deref() {
             Some("ordering") => ordering_refine(&steps, has_options, path, issues),
             Some("fill-in") => fill_in_refine(&fill_text, &blanks, has_options, path, issues),
+            Some("classification") => {
+                classification_refine(&categories, &cases, has_options, path, issues)
+            }
+            Some("short-answer" | "explain" | "find-error") => {
+                free_refine(&model_answer, has_options, path, issues)
+            }
             _ => quiz_refine(
                 &options,
                 correct_index,
@@ -678,6 +737,98 @@ fn ordering_refine(
                 "an ordering quiz needs at least 2 steps, in their correct order",
             );
         }
+    }
+}
+
+fn classification_refine(
+    categories: &Option<Vec<Value>>,
+    cases: &Option<Vec<Value>>,
+    has_options: bool,
+    path: &str,
+    issues: &mut Issues,
+) {
+    if has_options {
+        issues.push(
+            &format!("{path}.options"),
+            "only for multiple choice: drop options from a classification or free-answer quiz",
+        );
+    }
+    match categories {
+        Some(categories) if (2..=4).contains(&categories.len()) => {
+            let mut seen: Vec<(&str, usize)> = Vec::with_capacity(categories.len());
+            for (i, cat) in categories.iter().enumerate() {
+                let trimmed = js::js_trim(text(Some(cat)));
+                if trimmed.is_empty() {
+                    issues.push(&format!("{path}.categories.{i}"), "must not be blank");
+                } else if let Some(&(_, j)) = seen.iter().find(|&&(prev, _)| prev == trimmed) {
+                    issues.push(
+                        &format!("{path}.categories.{i}"),
+                        &format!("duplicates category {j}: every category must be distinct"),
+                    );
+                } else {
+                    seen.push((trimmed, i));
+                }
+            }
+        }
+        _ => {
+            issues.push(
+                &format!("{path}.categories"),
+                "a classification quiz needs 2 to 4 categories",
+            );
+        }
+    }
+    let valid_categories: Vec<&str> = categories
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    match cases {
+        Some(cases) if (2..=8).contains(&cases.len()) => {
+            for (i, case) in cases.iter().enumerate() {
+                let case_text = case.get("text").and_then(Value::as_str).unwrap_or("");
+                if js::js_trim(case_text).is_empty() {
+                    issues.push(&format!("{path}.cases.{i}.text"), "must not be blank");
+                }
+                let category = case.get("category").and_then(Value::as_str).unwrap_or("");
+                if !valid_categories.contains(&category) {
+                    issues.push(
+                        &format!("{path}.cases.{i}.category"),
+                        format!("\"{category}\" is not one of the categories"),
+                    );
+                }
+            }
+        }
+        _ => {
+            issues.push(
+                &format!("{path}.cases"),
+                "a classification quiz needs 2 to 8 cases, each with its category",
+            );
+        }
+    }
+}
+
+fn free_refine(
+    model_answer: &Option<String>,
+    has_options: bool,
+    path: &str,
+    issues: &mut Issues,
+) {
+    if has_options {
+        issues.push(
+            &format!("{path}.options"),
+            "only for multiple choice: drop options from a classification or free-answer quiz",
+        );
+    }
+    let blank = model_answer
+        .as_deref()
+        .map(|s| js::js_trim(s).is_empty())
+        .unwrap_or(true);
+    if blank {
+        issues.push(
+            &format!("{path}.modelAnswer"),
+            "a short-answer, explain or find-error quiz needs modelAnswer: the answer he compares his own with",
+        );
     }
 }
 
@@ -1009,10 +1160,41 @@ pub fn validate(input: &Value) -> Result<Value, Vec<String>> {
     Ok(Value::Object(out))
 }
 
+fn quiz_html_fields(quiz: &Value, fields: &mut Vec<(String, String)>) {
+    for key in ["question", "explanation", "modelAnswer"] {
+        if let Some(plain) = quiz.get(key).and_then(Value::as_str) {
+            fields.push((format!("node.quiz.{key}"), plain.to_string()));
+        }
+    }
+    if let Some(cases) = quiz.get("cases").and_then(Value::as_array) {
+        for (i, case) in cases.iter().enumerate() {
+            if let Some(plain) = case.get("text").and_then(Value::as_str) {
+                fields.push((format!("node.quiz.cases[{i}].text"), plain.to_string()));
+            }
+        }
+    }
+}
+
+fn push_active_html(fields: Vec<(String, String)>, issues: &mut Issues) {
+    for (path, plain) in fields {
+        if !plain.is_empty() && unsafe_html(&plain) {
+            issues.push(
+                &path,
+                "active HTML (<script, <iframe, on*= handlers, javascript:) is not allowed",
+            );
+        }
+    }
+}
+
 /// The write_node quiz checks alone, for `proxi lesson append`: same issues, same `node.quiz` paths.
 pub fn validate_quiz(quiz: &Value) -> Result<Value, Vec<String>> {
     let mut issues = Issues::default();
     let out = parse_quiz(quiz, "node.quiz", &mut issues);
+    if !issues.aborted {
+        let mut fields = Vec::new();
+        quiz_html_fields(&out, &mut fields);
+        push_active_html(fields, &mut issues);
+    }
     if issues.out.is_empty() { Ok(out) } else { Err(issues.out) }
 }
 
@@ -1036,11 +1218,8 @@ fn write_node_refine(node: &Value, issues: &mut Issues) {
             fields.push((format!("node.{key}"), plain.to_string()));
         }
     }
-    let quiz = node.get("quiz");
-    for key in ["question", "explanation"] {
-        if let Some(plain) = quiz.and_then(|quiz| quiz.get(key)).and_then(Value::as_str) {
-            fields.push((format!("node.quiz.{key}"), plain.to_string()));
-        }
+    if let Some(quiz) = node.get("quiz") {
+        quiz_html_fields(quiz, &mut fields);
     }
     for (i, visual) in node
         .get("visuals")
@@ -1072,14 +1251,7 @@ fn write_node_refine(node: &Value, issues: &mut Issues) {
             }
         }
     }
-    for (path, plain) in fields {
-        if !plain.is_empty() && unsafe_html(&plain) {
-            issues.push(
-                &path,
-                "active HTML (<script, <iframe, on*= handlers, javascript:) is not allowed",
-            );
-        }
-    }
+    push_active_html(fields, issues);
 }
 
 fn schema() -> Value {
@@ -2283,6 +2455,59 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn accepts_classification_and_free_quizzes() {
+        let host = FakeHost::with_lesson(teach(), DAG);
+        let class_quiz = json!({
+            "question": "Classifica",
+            "type": "classification",
+            "categories": ["Pari", "Dispari"],
+            "cases": [
+                {"text": "Due", "category": "Pari"},
+                {"text": "Tre", "category": "Dispari"},
+                {"text": "Quattro", "category": "Pari"},
+            ],
+            "explanation": "e",
+        });
+        let out = host
+            .call(&TOOL, node_in(json!({"quiz": class_quiz})))
+            .await;
+        assert!(!out.is_error, "{}", out.text);
+        let stored_cls = &island(&host)["nodes"][0]["quiz"];
+        assert_eq!(stored_cls["type"], json!("classification"));
+        assert_eq!(stored_cls["categories"], json!(["Pari", "Dispari"]));
+        assert_eq!(
+            stored_cls["cases"],
+            json!([
+                {"text": "Due", "category": "Pari"},
+                {"text": "Tre", "category": "Dispari"},
+                {"text": "Quattro", "category": "Pari"},
+            ])
+        );
+
+        for (i, kind) in ["short-answer", "explain", "find-error"].iter().enumerate() {
+            let free_quiz = json!({
+                "question": "Rispondi",
+                "type": kind,
+                "modelAnswer": "Vale $x^2$ perché **sì**.",
+                "explanation": "e",
+            });
+            let out = host
+                .call(
+                    &TOOL,
+                    node_in(json!({"nodeId": format!("free-{i}"), "quiz": free_quiz})),
+                )
+                .await;
+            assert!(!out.is_error, "{}", out.text);
+            let stored = &island(&host)["nodes"][i + 1]["quiz"];
+            assert_eq!(stored["type"], json!(kind));
+            assert_eq!(
+                stored["modelAnswer"],
+                json!("Vale $x^2$ perché **sì**.")
+            );
+        }
+    }
+
     fn malformed_quiz_cases() -> Vec<(Value, Vec<&'static str>)> {
         vec![
             (
@@ -2323,7 +2548,95 @@ mod tests {
             ),
             (
                 json!({"question": "Q", "type": "drag", "explanation": "e"}),
-                vec!["node.quiz.type: Invalid option: expected one of \"mcq\"|\"ordering\"|\"fill-in\""],
+                vec!["node.quiz.type: Invalid option: expected one of \"mcq\"|\"ordering\"|\"fill-in\"|\"classification\"|\"short-answer\"|\"explain\"|\"find-error\""],
+            ),
+            (
+                json!({
+                    "question": "Q",
+                    "type": "classification",
+                    "categories": ["Pari"],
+                    "cases": [
+                        {"text": "Due", "category": "Pari"},
+                        {"text": "Quattro", "category": "Pari"},
+                    ],
+                    "explanation": "e",
+                }),
+                vec!["node.quiz.categories: a classification quiz needs 2 to 4 categories"],
+            ),
+            (
+                json!({
+                    "question": "Q",
+                    "type": "classification",
+                    "categories": ["Pari", " Pari "],
+                    "cases": [
+                        {"text": "Due", "category": "Pari"},
+                        {"text": "Quattro", "category": "Pari"},
+                    ],
+                    "explanation": "e",
+                }),
+                vec!["node.quiz.categories.1: duplicates category 0: every category must be distinct"],
+            ),
+            (
+                json!({
+                    "question": "Q",
+                    "type": "classification",
+                    "categories": ["Pari", "Dispari"],
+                    "cases": [{"text": "Due", "category": "Pari"}],
+                    "explanation": "e",
+                }),
+                vec!["node.quiz.cases: a classification quiz needs 2 to 8 cases, each with its category"],
+            ),
+            (
+                json!({
+                    "question": "Q",
+                    "type": "classification",
+                    "categories": ["Pari", "Dispari"],
+                    "cases": [
+                        {"text": "Zero", "category": "Zero"},
+                        {"text": "Due", "category": "Pari"},
+                    ],
+                    "explanation": "e",
+                }),
+                vec!["node.quiz.cases.0.category: \"Zero\" is not one of the categories"],
+            ),
+            (
+                json!({
+                    "question": "Q",
+                    "type": "classification",
+                    "categories": ["Pari", "Dispari"],
+                    "cases": [
+                        {"text": "   ", "category": "Pari"},
+                        {"text": "Tre", "category": "Dispari"},
+                    ],
+                    "explanation": "e",
+                }),
+                vec!["node.quiz.cases.0.text: must not be blank"],
+            ),
+            (
+                json!({
+                    "question": "Q",
+                    "type": "classification",
+                    "options": ["a", "b"],
+                    "categories": ["Pari", "Dispari"],
+                    "cases": [
+                        {"text": "Due", "category": "Pari"},
+                        {"text": "Tre", "category": "Dispari"},
+                    ],
+                    "explanation": "e",
+                }),
+                vec!["node.quiz.options: only for multiple choice: drop options from a classification or free-answer quiz"],
+            ),
+            (
+                json!({"question": "Q", "type": "explain", "explanation": "e"}),
+                vec!["node.quiz.modelAnswer: a short-answer, explain or find-error quiz needs modelAnswer: the answer he compares his own with"],
+            ),
+            (
+                json!({"question": "Q", "type": "explain", "modelAnswer": "  ", "explanation": "e"}),
+                vec!["node.quiz.modelAnswer: a short-answer, explain or find-error quiz needs modelAnswer: the answer he compares his own with"],
+            ),
+            (
+                json!({"question": "Q", "type": "explain", "options": ["a", "b"], "modelAnswer": "risposta", "explanation": "e"}),
+                vec!["node.quiz.options: only for multiple choice: drop options from a classification or free-answer quiz"],
             ),
         ]
     }
@@ -2364,5 +2677,51 @@ mod tests {
             err,
             ["node.quiz.correctAnswer: required when options are given: the text of the correct option"]
         );
+    }
+
+    #[test]
+    fn active_html_in_model_answer_and_case_text_is_rejected() {
+        let bad_explain = json!({
+            "question": "Q",
+            "type": "explain",
+            "modelAnswer": "<script>alert(1)</script>",
+            "explanation": "e",
+        });
+        let expected_explain = vec![
+            "node.quiz.modelAnswer: active HTML (<script, <iframe, on*= handlers, javascript:) is not allowed",
+        ];
+        assert_eq!(
+            validate(&node_in(json!({"quiz": bad_explain}))).unwrap_err(),
+            expected_explain
+        );
+        assert_eq!(validate_quiz(&bad_explain).unwrap_err(), expected_explain);
+
+        let bad_cls = json!({
+            "question": "Q",
+            "type": "classification",
+            "categories": ["Pari", "Dispari"],
+            "cases": [
+                {"text": "<img src=x onerror=y>", "category": "Pari"},
+                {"text": "Tre", "category": "Dispari"},
+            ],
+            "explanation": "e",
+        });
+        let expected_cls = vec![
+            "node.quiz.cases[0].text: active HTML (<script, <iframe, on*= handlers, javascript:) is not allowed",
+        ];
+        assert_eq!(
+            validate(&node_in(json!({"quiz": bad_cls}))).unwrap_err(),
+            expected_cls
+        );
+        assert_eq!(validate_quiz(&bad_cls).unwrap_err(), expected_cls);
+
+        let good_explain = json!({
+            "question": "Q",
+            "type": "explain",
+            "modelAnswer": "Vale $x^2$ perché **sì**.",
+            "explanation": "e",
+        });
+        assert!(validate(&node_in(json!({"quiz": good_explain}))).is_ok());
+        assert!(validate_quiz(&good_explain).is_ok());
     }
 }

@@ -232,3 +232,30 @@ test("lesson template: ordering and fill-in controls use only theme tokens", () 
   assert.ok(html.includes("function initFillInQuiz"));
   assert.ok(html.includes('getAttribute("data-quiz-type")'));
 });
+
+test("lesson template: classification and self-assessment controls use only theme tokens", () => {
+  const html = read("../../assets/lesson-template.html");
+  const css = html.slice(html.indexOf("<style>") + "<style>".length, html.indexOf("</style>"));
+  let count = 0;
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/quiz-class|quiz-free|quiz-model|quiz-self/.test(selector)) continue;
+    count++;
+    assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(body), `colour literal in ${selector.trim()}`);
+    for (const decl of body.split(";")) {
+      const colon = decl.indexOf(":");
+      if (colon < 0) continue;
+      const prop = decl.slice(0, colon).trim().toLowerCase();
+      const val = decl.slice(colon + 1).trim();
+      if (/^(color|background|background-color|border|border-color|border-left|outline)$/.test(prop)) {
+        assert.ok(val.includes("var(--"), `${prop}: ${val} in ${selector.trim()} must use var(--`);
+      }
+    }
+  }
+  assert.ok(count >= 12, `expected at least 12 quiz rules, got ${count}`);
+  assert.ok(html.includes("// proxi-quiz-types: ordering fill-in classification self-assess"));
+  assert.ok(html.includes("function initClassificationQuiz"));
+  assert.ok(html.includes("function initSelfAssessQuiz"));
+  for (const net of ["fetch(", "sendBeacon", "XMLHttpRequest"]) {
+    assert.ok(!html.includes(net), `unexpected network API ${net} in lesson template`);
+  }
+});

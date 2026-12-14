@@ -71,13 +71,19 @@ export interface QuizCheckpointData {
   explanation: string;
   misconceptions?: QuizDistractorMisconception[];
   /** Absent or "mcq": multiple choice. */
-  type?: "mcq" | "ordering" | "fill-in";
+  type?: "mcq" | "ordering" | "fill-in" | "classification" | "short-answer" | "explain" | "find-error";
   /** Ordering: the steps in their correct order; the lesson shuffles them. */
   steps?: string[];
   /** Fill-in: the sentence, ___ per blank. */
   text?: string;
   /** Fill-in: accepted answers per blank. */
   blanks?: string[][];
+  /** Classification: 2 to 4 category names. */
+  categories?: string[];
+  /** Classification: the cases, each with its right category. */
+  cases?: { text: string; category: string }[];
+  /** Short-answer, explain, find-error: the model answer he compares his own with. */
+  modelAnswer?: string;
 }
 
 export interface NodeVisual {

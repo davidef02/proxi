@@ -124,7 +124,10 @@ values, and the status board draws one dot per node coloured by it.
 `quiz.type` is optional. Absent or `"mcq"`: multiple choice (`options`, `correctIndex`, `correctAnswer`).
 `"ordering"`: `steps`, at least 2, in their correct order (the lesson shuffles them; all in place = corretta, at least half = parziale).
 `"fill-in"`: `text` with `___` for each blank and `blanks`, the accepted answers of each blank in order (case, accents and extra spaces
-are ignored). The standalone lesson grades both by itself; nothing is recorded.
+are ignored). `"classification"`: `categories` (2 to 4) and `cases` (2 to 8, each `{ "text", "category" }` with one of the categories;
+all right = corretta, at least half = parziale). The standalone lesson grades these by itself.
+`"short-answer"`, `"explain"`, `"find-error"`: `modelAnswer` (markdown and LaTeX allowed); he writes his answer, reveals the model answer
+and judges himself with Sì / In parte / No. Nothing is recorded.
 
 ---
 

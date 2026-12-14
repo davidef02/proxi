@@ -256,12 +256,16 @@
               }
             },
             "type": {
-              "description": "Absent or \"mcq\": multiple choice (options). \"ordering\": steps in their correct order, shown shuffled. \"fill-in\": text with ___ for each blank, and blanks.",
+              "description": "Absent or \"mcq\": multiple choice (options). \"ordering\": steps in their correct order, shown shuffled. \"fill-in\": text with ___ for each blank, and blanks. \"classification\": categories and cases; the lesson grades them. \"short-answer\", \"explain\", \"find-error\": modelAnswer; he writes his answer, reveals the model answer and judges himself.",
               "type": "string",
               "enum": [
                 "mcq",
                 "ordering",
-                "fill-in"
+                "fill-in",
+                "classification",
+                "short-answer",
+                "explain",
+                "find-error"
               ]
             },
             "steps": {
@@ -284,6 +288,36 @@
                   "type": "string"
                 }
               }
+            },
+            "categories": {
+              "description": "classification only: 2 to 4 category names.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "cases": {
+              "description": "classification only: 2 to 8 contrasting cases, each with its right category (one of categories).",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text",
+                  "category"
+                ]
+              }
+            },
+            "modelAnswer": {
+              "description": "short-answer, explain and find-error only: the model answer he compares his own with; markdown and LaTeX allowed.",
+              "type": "string"
             }
           },
           "required": [

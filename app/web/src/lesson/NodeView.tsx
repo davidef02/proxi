@@ -117,6 +117,7 @@ const BLANK = /_{3,}/g;
 /** The check quiz mirrored in the artifact; only the reader shows it (in chat the quiz is asked live in the dock). */
 function QuizMirror({ q }: { q: NonNullable<CognitiveNodePayload["quiz"]> }) {
   const type = q.type ?? "mcq";
+  const free = type === "short-answer" || type === "explain" || type === "find-error";
   let n = 0;
   let m = 0;
   return (
@@ -148,6 +149,18 @@ function QuizMirror({ q }: { q: NonNullable<CognitiveNodePayload["quiz"]> }) {
         {type === "fill-in" && q.text && (
           <Markdown text={q.text.replace(BLANK, () => `⟨${++n}⟩`)} className="sm" />
         )}
+        {type === "classification" && q.cases && (
+          <>
+            <p className="mt-1 text-xs text-muted-foreground">Classifica ogni caso: {(q.categories ?? []).join(" · ")}</p>
+            <ul className="node-quiz-cases mt-1 list-disc pl-6 font-prose text-[15px]">
+              {q.cases.map((c, i) => (
+                <li key={i}>
+                  <Markdown text={c.text} className="sm" />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         <details className="mt-2">
           <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Mostra la risposta</summary>
           <div className="mt-1">
@@ -163,6 +176,21 @@ function QuizMirror({ q }: { q: NonNullable<CognitiveNodePayload["quiz"]> }) {
             {type === "fill-in" && q.text && (
               <div className="node-quiz-solution">
                 <Markdown text={q.text.replace(BLANK, () => `**${q.blanks?.[m++]?.[0] ?? "…"}**`)} className="sm" />
+              </div>
+            )}
+            {type === "classification" && q.cases && (
+              <ul className="node-quiz-solution list-disc pl-6 font-prose text-[15px]">
+                {q.cases.map((c, i) => (
+                  <li key={i}>
+                    <Markdown text={`${c.text} → **${c.category}**`} className="sm" />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {free && q.modelAnswer && (
+              <div className="node-quiz-model">
+                <p className="text-xs text-muted-foreground">Risposta modello</p>
+                <Markdown text={q.modelAnswer} className="sm" />
               </div>
             )}
             {q.correctAnswer && <Markdown text={`**${q.correctAnswer}**`} className="sm" />}
