@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // Chromium's fake media device stands in for the microphone; only the dictation test listens to it.
 test.use({
@@ -587,4 +587,171 @@ test.describe("dictation on a free answer", () => {
     await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
     await expect(page.getByText("Manca la lunghezza d'onda.")).toBeVisible();
   });
+});
+
+const blurAll = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+const stepTexts = (dock: Locator) => dock.getByTestId("dock-step").allInnerTexts();
+
+for (const h of [800, 550] as const) {
+  test(`ordering dock: 8 steps, ↑↓ and Enter, 1..8 do nothing, no document scroll at height ${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: h });
+    await freshSession(page);
+    await send(
+      page,
+      "FAKE:tool:quiz:" +
+        b64({
+          kind: "probe",
+          type: "ordering",
+          question: "Metti in ordine i passi.",
+          steps: ["Passo 1", "Passo 2", "Passo 3", "Passo 4", "Passo 5", "Passo 6", "Passo 7", "Passo 8"],
+          explanation: "Dal primo all'ottavo.",
+        }),
+    );
+    const dock = page.locator("[data-dock]");
+    await expect(dock.getByTestId("dock-step")).toHaveCount(8);
+
+    let m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+    if (h === 550) {
+      expect(await page.locator("[data-dock-scroll-area]").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+
+    await blurAll(page);
+    const before = await stepTexts(dock);
+    for (const k of ["1", "2", "8"]) await page.keyboard.press(k);
+    expect(await stepTexts(dock)).toEqual(before);
+    await expect(dock.locator('button[aria-pressed="true"]')).toHaveCount(0);
+
+    await dock.getByTestId("dock-step").nth(0).getByRole("button", { name: "Sposta giù" }).focus();
+    await page.keyboard.press("ArrowDown");
+    const afterDown = await stepTexts(dock);
+    const firstLabel = before[0].match(/Passo \d+/)![0];
+    expect(afterDown[1]).toContain(firstLabel);
+    await page.keyboard.press("ArrowUp");
+    expect(await stepTexts(dock)).toEqual(before);
+
+    for (let t = 0; t < 8; t++) {
+      const current = await stepTexts(dock);
+      const i = current.findIndex((txt) => txt.includes(`Passo ${t + 1}`));
+      expect(i).toBeGreaterThanOrEqual(t);
+      for (let j = i; j > t; j--) {
+        await dock.getByTestId("dock-step").nth(j).getByRole("button", { name: "Sposta su" }).click();
+      }
+    }
+
+    await blurAll(page);
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Corretta", { exact: true })).toBeVisible();
+    await expect(page.locator('[data-testid="quiz-step"][data-misplaced="false"]')).toHaveCount(8);
+
+    m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+  });
+}
+
+test("classification dock: one category per case, 1..N do nothing, the card marks the misplaced cases", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "classification",
+        question: "Pari o dispari?",
+        categories: ["Pari", "Dispari"],
+        cases: [
+          { text: "Numero 2", category: "Pari" },
+          { text: "Numero 4", category: "Pari" },
+          { text: "Numero 6", category: "Pari" },
+          { text: "Numero 1", category: "Dispari" },
+          { text: "Numero 3", category: "Dispari" },
+          { text: "Numero 5", category: "Dispari" },
+        ],
+        explanation: "Pari se divisibile per 2.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  const cases = dock.getByTestId("dock-case");
+  await expect(cases).toHaveCount(6);
+
+  await blurAll(page);
+  await page.keyboard.press("1");
+  await page.keyboard.press("2");
+  await expect(dock.locator('button[aria-pressed="true"]')).toHaveCount(0);
+
+  for (let i = 0; i < 6; i++) {
+    const row = cases.nth(i);
+    const txt = await row.innerText();
+    const cat =
+      txt.includes("Numero 2") || txt.includes("Numero 4") || txt.includes("Numero 6")
+        ? "Pari"
+        : txt.includes("Numero 1")
+          ? "Dispari"
+          : "Pari";
+    await row.getByRole("button", { name: cat, exact: true }).click();
+  }
+
+  const submit = dock.getByRole("button", { name: /Invia/ });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+
+  await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-testid="quiz-case"][data-misplaced="true"]')).toHaveCount(2);
+  await expect(page.getByText("giusta: Dispari")).toHaveCount(2);
+  await expect(page.getByText("4 su 6 nella categoria giusta")).toBeVisible();
+});
+
+test("fill-in dock: typed blanks go to the tutor, the grade lands", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "fill-in",
+        question: "Completa la frase.",
+        text: "La luce blu si ___ di più perché ha ___ più corta.",
+        blanks: ["diffonde", "lunghezza d'onda"],
+        explanation: "Diffusione di Rayleigh.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  await dock.getByLabel("Spazio 1").fill("diffonde");
+  const second = dock.getByLabel("Spazio 2");
+  await second.fill("lunghezza d'onda");
+  await second.press("Enter");
+
+  await expect(page.getByText("In attesa di correzione")).toBeVisible();
+  await expect(page.getByTestId("quiz-blank")).toHaveCount(2);
+
+  await send(
+    page,
+    "FAKE:tool:grade_answer:" +
+      b64({ outcome: "correct", diagnosis: "Entrambi gli spazi sono giusti." }),
+  );
+  await expect(page.getByText("Corretta", { exact: true })).toBeVisible();
+  await expect(page.getByText("Entrambi gli spazi sono giusti.")).toBeVisible();
+});
+
+test("multiple choice: pressing 1 still selects the first option", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        question: "Quanto fa 1+1?",
+        options: [{ label: "2" }, { label: "3" }],
+        correctAnswer: "2",
+        explanation: "Fa 2.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  await expect(dock.locator("button[aria-pressed]")).toHaveCount(3);
+  await blurAll(page);
+  await page.keyboard.press("1");
+  await expect(dock.locator('button[aria-pressed="true"]')).toHaveCount(1);
 });
