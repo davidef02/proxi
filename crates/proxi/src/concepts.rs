@@ -368,7 +368,7 @@ fn concept_ref(cat: &ConceptCatalog, id: &str) -> String {
 }
 
 /// MapNode keys of a proposition's provenance, in first-seen order without duplicates.
-fn provenance_map_keys(cat: &ConceptCatalog, node: &Record) -> Vec<String> {
+pub(crate) fn provenance_map_keys(cat: &ConceptCatalog, node: &Record) -> Vec<String> {
     let mut keys = Vec::new();
     for point in node
         .get("provenance")

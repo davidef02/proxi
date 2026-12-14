@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::anki::sync::{self, SyncOptions};
+use crate::concepts;
 use crate::js;
 use crate::knowledge;
 use crate::lesson::artifact;
@@ -19,7 +20,7 @@ use crate::tools::{ToolDef, ToolFuture, ToolHost, ToolOutcome};
 
 const DESCRIPTION: &str = "Close the lesson: compile the reference sheet, write the learning record (for the teacher), optionally append to NOTES.md and sync Anki. If the lesson already has its record, only the reference sheet is refreshed (and Anki resynced).";
 
-const INTERLEAVE_RULE: &str = "Cannot close the lesson yet (interleaving rule): no answered quiz of this lesson also tests a concept from an earlier lesson. Ask one quiz whose question mixes this lesson's idea with a concept he studied earlier (same course preferably, any course allowed) and pass that concept's n_… id in the quiz's alsoTests (find it with search_concepts, browse_concepts or open_concept), then call finish_lesson again. The rule is waived only when no earlier lesson has a concept on the map.";
+const INTERLEAVE_RULE: &str = "Cannot close the lesson yet (interleaving rule): no answered quiz of this lesson also tests a concept from an earlier lesson. Ask one quiz whose question mixes this lesson's idea with a concept he studied earlier (same course preferably, any course allowed) and pass that concept's n_… id in the quiz's alsoTests (find it with search_concepts, browse_concepts or open_concept), then call finish_lesson again. The rule is waived only when no earlier lesson has a concept on the map (nothing was extracted yet, or this is his very first lesson).";
 
 /// The five input fields, in Node's schema order; the last one is optional.
 const FIELDS: [(&str, bool); 5] = [
@@ -218,7 +219,8 @@ async fn run_tool(input: Value, host: &dyn ToolHost) -> ToolOutcome {
 }
 
 /// D2: a teach lesson closes only after one answered quiz also tested a concept of an earlier
-/// lesson; waived when no map node lives outside this lesson, or when the map cannot be read.
+/// lesson; waived when no proposition's provenance maps to a node outside this lesson (the same
+/// source `alsoTests` resolves through), or when the catalog cannot be read.
 fn interleave_gate(host: &dyn ToolHost) -> Result<(), String> {
     let Some(own) = util::lesson_key_prefix(host) else {
         return Ok(());
@@ -240,14 +242,14 @@ fn interleave_gate(host: &dyn ToolHost) -> Result<(), String> {
     if tagged {
         return Ok(());
     }
-    if let Ok(map) = knowledge::build_knowledge_map(host.data_root())
-        && map.nodes.iter().any(|node| {
-            node.json
-                .get("key")
-                .and_then(Value::as_str)
-                .is_some_and(|key| !key.starts_with(&own))
-        })
-    {
+    // Exempt exactly when no `alsoTests` id could resolve to an earlier node: a map-only check
+    // would demand a tag that the concept catalog cannot grant (extraction never ran or failed).
+    let cat = concepts::load_catalog(host.data_root());
+    if cat.snap.propositions.iter().any(|node| {
+        concepts::provenance_map_keys(&cat, node)
+            .iter()
+            .any(|key| !key.starts_with(&own))
+    }) {
         return Err(INTERLEAVE_RULE.to_string());
     }
     Ok(())
@@ -648,6 +650,7 @@ mod tests {
     async fn a_lesson_with_an_earlier_concept_and_no_tagged_quiz_is_refused() {
         let host = approved_lesson(teach(false));
         host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        host.write_concepts(&[("n_base", "demo/0009-base", "alpha")]);
         let out = host.call(&TOOL, fin()).await;
         assert!(out.is_error);
         assert!(out.text.contains("interleaving rule"), "{}", out.text);
@@ -664,6 +667,7 @@ mod tests {
     async fn an_untagged_or_own_lesson_quiz_does_not_count() {
         let host = approved_lesson(teach(false));
         host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        host.write_concepts(&[("n_base", "demo/0009-base", "alpha")]);
         seed_progress(
             &host,
             &[
@@ -699,6 +703,7 @@ mod tests {
     async fn a_tagged_quiz_of_another_lesson_does_not_count() {
         let host = approved_lesson(teach(false));
         host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
+        host.write_concepts(&[("n_base", "demo/0009-base", "alpha")]);
         seed_progress(
             &host,
             &[
@@ -713,6 +718,16 @@ mod tests {
     #[tokio::test]
     async fn the_first_lesson_anywhere_closes_without_a_tagged_quiz() {
         let host = approved_lesson(teach(false));
+        let out = host.call(&TOOL, fin()).await;
+        assert!(!out.is_error, "{}", out.text);
+    }
+
+    /// The gate exempts what `alsoTests` cannot resolve: an earlier lesson on disk with no
+    /// extracted concept must not lock the learner out of closing.
+    #[tokio::test]
+    async fn a_lesson_without_extractable_concepts_closes() {
+        let host = approved_lesson(teach(false));
+        host.write_lesson_doc("demo", "0009-base.html", "base", &["alpha"]);
         let out = host.call(&TOOL, fin()).await;
         assert!(!out.is_error, "{}", out.text);
     }
