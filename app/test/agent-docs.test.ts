@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,5 +38,20 @@ describe("agent docs", () => {
       assert.fail(`agent docs still call npm run lesson|anki|home|data:\n${r.stdout.trim()}`);
     }
     if (r.status !== 1) assert.fail(r.stderr);
+  });
+
+  it("teach prompt and teach skill state the interleaving rule and its exemption", () => {
+    for (const rel of ["app/prompts/teach.md", "skills/teach/SKILL.md"]) {
+      const text = readFileSync(path.join(repoRoot, rel), "utf8");
+      assert.ok(
+        text.includes("**Interleaving (one per lesson, required).**"),
+        `${rel} missing interleaving heading`
+      );
+      assert.ok(text.includes("`alsoTests`"), `${rel} missing \`alsoTests\``);
+      assert.ok(
+        text.includes("Exemption: when no earlier lesson has any concept"),
+        `${rel} missing exemption sentence`
+      );
+    }
   });
 });

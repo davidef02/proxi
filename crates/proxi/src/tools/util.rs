@@ -68,6 +68,21 @@ pub fn current_lesson(host: &dyn ToolHost) -> Option<Lesson> {
     artifact::read_lesson(host.data_root(), &rel).ok().flatten()
 }
 
+/// `<course>/<lessonSlug>#`: the prefix of every map key of the session's lesson (its metadata
+/// slug, as the map keys use it); None without a lesson artifact or slug.
+pub fn lesson_key_prefix(host: &dyn ToolHost) -> Option<String> {
+    let lesson = current_lesson(host)?;
+    let slug = lesson
+        .summary
+        .slug
+        .as_ref()
+        .map(|slug| js::js_string(Some(slug)))
+        .filter(|slug| !slug.is_empty())?;
+    let config = host.config();
+    let course = js::js_string(config.get("course"));
+    Some(format!("{course}/{slug}#"))
+}
+
 /// The progress lines of the session's lesson (its slug), or `[]` without a lesson path.
 pub fn lesson_progress(host: &dyn ToolHost) -> Vec<Value> {
     let Some(path) = host.lesson_path() else {
@@ -353,5 +368,38 @@ mod tests {
         assert_eq!(host.plan()["nodeStatus"]["N1"], json!("done"));
         assert_eq!(host.plan()["nodeStatus"]["N2"], json!("current"));
         assert_eq!(host.plan()["topic"], json!("Demo topic"));
+    }
+
+    #[test]
+    fn lesson_key_prefix_names_the_session_lesson() {
+        let with_lesson = FakeHost::with_lesson(
+            json!({"kind": "teach", "course": "demo", "model": "haiku", "ankiOptIn": false}),
+            "graph TD\n  N1[\"Nodo 1: la prima cosa\"] --> N2[\"Nodo 2: la seconda\"]",
+        );
+        assert_eq!(
+            lesson_key_prefix(&with_lesson).as_deref(),
+            Some("demo/il-primo-passo#")
+        );
+
+        let without_lesson = host();
+        assert_eq!(lesson_key_prefix(&without_lesson), None);
+    }
+
+    #[test]
+    fn fake_fixtures_feed_the_catalog() {
+        let host = FakeHost::with_lesson(
+            json!({"kind": "teach", "course": "demo", "model": "haiku", "ankiOptIn": false}),
+            "graph TD\n  N1[\"Nodo 1: la prima cosa\"] --> N2[\"Nodo 2: la seconda\"]",
+        );
+        host.write_lesson_doc("other", "0001-fuori.html", "fuori", &["beta"]);
+        host.write_concepts(&[("n_fuori", "other/0001-fuori", "beta")]);
+        assert_eq!(
+            crate::concepts::resolve_earlier_concepts(
+                &crate::concepts::load_catalog(host.data_root()),
+                &["n_fuori".into()],
+                lesson_key_prefix(&host).as_deref(),
+            ),
+            Ok(vec!["other/fuori#beta".into()])
+        );
     }
 }

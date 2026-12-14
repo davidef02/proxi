@@ -230,17 +230,45 @@ pub fn build_knowledge_map(data_root: &Path) -> Result<KnowledgeMap, String> {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut progress: HashMap<String, Vec<Value>> = HashMap::new();
+    for doc in &docs {
+        // Read every course's ledger up front: a lesson with no nodes can still tag another course.
+        if !progress.contains_key(&doc.course) {
+            progress.insert(doc.course.clone(), read_progress(data_root, &doc.course));
+        }
+    }
+    let foreign: HashMap<String, Vec<&Value>> = progress
+        .keys()
+        .map(|course| {
+            let prefix = format!("{course}/");
+            let mut recs = Vec::new();
+            for (other_course, other_records) in &progress {
+                if other_course == course {
+                    continue;
+                }
+                for rec in other_records {
+                    if rec
+                        .get("nodeRefs")
+                        .and_then(Value::as_array)
+                        .is_some_and(|refs| {
+                            refs.iter()
+                                .any(|r| r.as_str().is_some_and(|s| s.starts_with(&prefix)))
+                        })
+                    {
+                        recs.push(rec);
+                    }
+                }
+            }
+            (course.clone(), recs)
+        })
+        .collect();
 
     for doc in &docs {
         let lesson_nodes = doc.nodes();
         if lesson_nodes.is_empty() {
             continue;
         }
-        // Read a course's ledger once: every lesson of the chapter shares it.
-        if !progress.contains_key(&doc.course) {
-            progress.insert(doc.course.clone(), read_progress(data_root, &doc.course));
-        }
         let records = &progress[&doc.course];
+        let course_foreign = foreign.get(&doc.course).map(Vec::as_slice).unwrap_or(&[]);
         let slug = js::display(doc.slug());
         let key_of = |id: &str| format!("{}/{}#{}", doc.course, slug, id);
         let ids: Vec<&Value> = lesson_nodes
@@ -252,7 +280,7 @@ pub fn build_knowledge_map(data_root: &Path) -> Result<KnowledgeMap, String> {
             let node_id = node.get("nodeId");
             let key = key_of(&js::display(node_id));
 
-            let mine = records_for_node(records, &key, doc.slug(), node_id, index);
+            let mine = records_for_node(records, course_foreign, &key, doc.slug(), node_id, index);
             let reviews: Vec<&Value> = mine
                 .iter()
                 .copied()
@@ -324,9 +352,11 @@ pub fn build_knowledge_map(data_root: &Path) -> Result<KnowledgeMap, String> {
     Ok(KnowledgeMap { nodes, edges })
 }
 
-/// All records of one node, oldest first: by key, or by node id / `N<i>` inside the same lesson.
+/// All records of one node, oldest first: own-course records by key or by node id / `N<i>` inside
+/// the same lesson; foreign-course records match by exact key only.
 fn records_for_node<'a>(
     records: &'a [Value],
+    foreign: &[&'a Value],
     key: &str,
     slug: Option<&Value>,
     node_id: Option<&Value>,
@@ -347,6 +377,11 @@ fn records_for_node<'a>(
                     || refs.iter().any(|r| r.as_str() == Some(n_ref.as_str())))
         })
         .collect();
+    mine.extend(foreign.iter().copied().filter(|r| {
+        r.get("nodeRefs")
+            .and_then(Value::as_array)
+            .is_some_and(|refs| refs.iter().any(|x| x.as_str() == Some(key)))
+    }));
     mine.sort_by(|a, b| at_of(a).cmp(at_of(b)));
     mine
 }
@@ -469,6 +504,13 @@ mod tests {
             .iter()
             .find(|n| n.json.get("nodeId").and_then(Value::as_str) == Some(node_id))
             .unwrap_or_else(|| panic!("missing node {node_id}"))
+    }
+
+    fn node_by_key<'a>(map: &'a KnowledgeMap, key: &str) -> &'a MapNode {
+        map.nodes
+            .iter()
+            .find(|n| n.json.get("key").and_then(Value::as_str) == Some(key))
+            .unwrap_or_else(|| panic!("missing node {key}"))
     }
 
     fn field<'a>(node: &'a MapNode, key: &str) -> &'a Value {
@@ -734,6 +776,75 @@ mod tests {
 
         let err = build_knowledge_map(&root).unwrap_err();
         assert_eq!(err, "courses/demo/lessons/0001-x.html: nodes non è un array");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_record_tagging_an_earlier_lesson_of_the_same_course_updates_that_node() {
+        let root = make_repo("same-course-interleave");
+        let dir = root.join("courses").join("demo").join("lessons");
+        write_lesson(
+            &dir,
+            "0003-n.html",
+            &metadata(3, "n", "N", "N"),
+            &json!([{ "nodeId": "nu", "title": "Nu", "tier": "axiom", "content": "x" }]),
+        );
+        append_progress(
+            &root,
+            &rec(json!({"lessonSlug": "n", "nodeRefs": ["N1", "demo/t#beta"], "correct": false})),
+        );
+
+        let map = build_knowledge_map(&root).unwrap();
+        assert_eq!(node(&map, "beta").status, Status::Missed);
+        assert_eq!(field(node(&map, "beta"), "attempts"), &json!(1));
+        assert_eq!(node(&map, "nu").status, Status::Missed);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_record_in_another_courses_ledger_updates_the_node_by_exact_key() {
+        let root = make_repo("cross-course-interleave");
+        let other_dir = root.join("courses").join("other").join("lessons");
+        fs::create_dir_all(&other_dir).unwrap();
+        write_lesson(
+            &other_dir,
+            "0001-t.html",
+            &metadata(1, "t", "T", "T"),
+            &json!([
+                { "nodeId": "delta", "title": "D", "tier": "axiom", "content": "x" },
+                { "nodeId": "epsilon", "title": "E", "tier": "axiom", "content": "x" },
+            ]),
+        );
+        append_progress(
+            &root,
+            &rec(json!({"lessonSlug": "t", "nodeRefs": ["N1", "other/t#epsilon"], "correct": false})),
+        );
+
+        let map = build_knowledge_map(&root).unwrap();
+        let epsilon = node_by_key(&map, "other/t#epsilon");
+        assert_eq!(epsilon.status, Status::Missed);
+        assert_eq!(field(epsilon, "attempts"), &json!(1));
+        let delta = node_by_key(&map, "other/t#delta");
+        assert_eq!(delta.status, Status::Taught);
+        assert_eq!(field(delta, "attempts"), &json!(0));
+        assert_eq!(node_by_key(&map, "demo/t#alpha").status, Status::Missed);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_course_without_a_ledger_reads_no_foreign_records() {
+        let root = make_repo("no-ledger-two-courses");
+        let other_dir = root.join("courses").join("other").join("lessons");
+        fs::create_dir_all(&other_dir).unwrap();
+        write_lesson(
+            &other_dir,
+            "0001-o.html",
+            &metadata(1, "o", "O", "O"),
+            &json!([{ "nodeId": "delta", "title": "D", "tier": "axiom", "content": "x" }]),
+        );
+
+        let map = build_knowledge_map(&root).unwrap();
+        assert!(map.nodes.iter().all(|n| n.status == Status::Taught));
         let _ = fs::remove_dir_all(&root);
     }
 }

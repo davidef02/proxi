@@ -220,6 +220,8 @@ For **every node** (each unconditional truth *and* each non-trivial reasoning st
 
 Repeat this full 5-step loop per node — don't front-load all the foundations once at the start and then stop checking. Any time a new unconditional truth is needed mid-session, it goes through motivate → establish → connect → quiz-check → capture just like a derived step would.
 
+**Interleaving (one per lesson, required).** At least one quiz-check of the lesson mixes the new node with a concept he studied in an earlier lesson, preferably of this course, otherwise of another: the question can only be answered by using both. In the app, pass that concept's `n_…` id in the quiz's `alsoTests` so his answer updates both concepts on the map; the app's `finish_lesson` refuses to close the lesson without one such answered quiz. Exemption: when no earlier lesson has any concept yet (his very first lesson), there is nothing to mix.
+
 If a mid-lesson question touches something `MISSION.md` puts in `## Out of scope`, give a brief one-sentence boundary answer, remind him it is out of scope for this course, and return to the current node.
 
 If you catch yourself asserting a fact he'd have to take on faith — foundational or not — stop: either motivate it and confirm it lands, or ground it in something already established. Unmotivated, unconfirmed facts don't lock in — that's the whole point.

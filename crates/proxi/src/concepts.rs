@@ -367,6 +367,67 @@ fn concept_ref(cat: &ConceptCatalog, id: &str) -> String {
     }
 }
 
+/// MapNode keys of a proposition's provenance, in first-seen order without duplicates.
+fn provenance_map_keys(cat: &ConceptCatalog, node: &Record) -> Vec<String> {
+    let mut keys = Vec::new();
+    for point in node
+        .get("provenance")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let chat_id = point.get("chatId").and_then(Value::as_str).unwrap_or("");
+        let message_id = point.get("messageId").and_then(Value::as_str).unwrap_or("");
+        if message_id.is_empty() {
+            continue;
+        }
+        let key = format!("{chat_id}#{message_id}");
+        if let Some(key) = cat.map_keys.get(&key) {
+            if !keys.iter().any(|seen| seen == key) {
+                keys.push(key.clone());
+            }
+        }
+    }
+    keys
+}
+
+/// The map keys a quiz's `alsoTests` ids stand for, in id order without duplicates, minus the
+/// keys of the session's own lesson (`own_prefix`, e.g. "demo/il-primo-passo#").
+pub fn resolve_earlier_concepts(
+    cat: &ConceptCatalog,
+    ids: &[String],
+    own_prefix: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut resolved = Vec::new();
+    for id in ids {
+        let Some(node) = cat
+            .snap
+            .propositions
+            .iter()
+            .find(|node| node.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        else {
+            return Err(format!(
+                "alsoTests: unknown concept id \"{id}\". Find earlier concepts with search_concepts, browse_concepts or open_concept and pass their n_… id exactly as returned"
+            ));
+        };
+        let earlier: Vec<String> = provenance_map_keys(cat, node)
+            .into_iter()
+            .filter(|key| !own_prefix.is_some_and(|p| key.starts_with(p)))
+            .collect();
+        if earlier.is_empty() {
+            return Err(format!(
+                "alsoTests: concept \"{id}\" has no node in an earlier lesson (not on the map yet, or born in this lesson); pick a concept he studied in an earlier lesson"
+            ));
+        }
+        for key in earlier {
+            if !resolved.iter().any(|seen| seen == &key) {
+                resolved.push(key);
+            }
+        }
+    }
+    Ok(resolved)
+}
+
 pub fn open_concept(cat: &ConceptCatalog, id: &str) -> ToolOutcome {
     let Some(node) = cat
         .snap
@@ -396,7 +457,6 @@ pub fn open_concept(cat: &ConceptCatalog, id: &str) -> ToolOutcome {
 
     let mut courses: Vec<String> = Vec::new();
     let mut lessons: Vec<String> = Vec::new();
-    let mut keys: Vec<String> = Vec::new();
     for point in node
         .get("provenance")
         .and_then(Value::as_array)
@@ -411,17 +471,8 @@ pub fn open_concept(cat: &ConceptCatalog, id: &str) -> ToolOutcome {
         if !lessons.iter().any(|seen| seen == chat_id) {
             lessons.push(chat_id.to_string());
         }
-        let message_id = point.get("messageId").and_then(Value::as_str).unwrap_or("");
-        if message_id.is_empty() {
-            continue;
-        }
-        let key = format!("{chat_id}#{message_id}");
-        if let Some(key) = cat.map_keys.get(&key) {
-            if !keys.iter().any(|seen| seen == key) {
-                keys.push(key.clone());
-            }
-        }
     }
+    let keys = provenance_map_keys(cat, node);
     lines.push(format!(
         "Courses: {}",
         if courses.is_empty() {
@@ -1385,6 +1436,111 @@ mod tests {
         let lines: Vec<&str> = out.text.split('\n').collect();
         assert_eq!(lines.len(), 1 + BROWSE_LIMIT + 1);
         assert_eq!(lines.last(), Some(&"(+2 more: use search_concepts)"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_earlier_concepts_maps_ids_to_map_keys() {
+        let root = make_data("resolve-maps");
+        write_lesson(
+            &root,
+            "demo",
+            "0001-demo.html",
+            "demo",
+            "Demo",
+            &[("alpha", "Alfa"), ("beta", "Beta")],
+            1,
+        );
+        write_graph(
+            &root,
+            &[
+                prop_in("n_a", "Alfa", json!([{ "chatId": "demo/0001-demo", "messageId": "alpha" }])),
+                prop_in("n_b", "Beta", json!([{ "chatId": "demo/0001-demo", "messageId": "beta" }])),
+            ],
+            &[],
+        );
+        let cat = load_catalog(&root);
+
+        assert_eq!(
+            resolve_earlier_concepts(&cat, &["n_a".into()], None),
+            Ok(vec!["demo/demo#alpha".into()])
+        );
+        assert_eq!(
+            resolve_earlier_concepts(&cat, &["n_a".into(), "n_b".into(), "n_a".into()], None),
+            Ok(vec!["demo/demo#alpha".into(), "demo/demo#beta".into()])
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_earlier_concepts_drops_the_own_lesson() {
+        let root = make_data("resolve-own");
+        write_lesson(
+            &root,
+            "demo",
+            "0001-demo.html",
+            "demo",
+            "Demo",
+            &[("alpha", "Alfa")],
+            1,
+        );
+        write_lesson(
+            &root,
+            "demo",
+            "0002-due.html",
+            "due",
+            "Due",
+            &[("gamma", "Gamma")],
+            2,
+        );
+        write_graph(
+            &root,
+            &[
+                prop_in(
+                    "n_g",
+                    "Gamma",
+                    json!([
+                        { "chatId": "demo/0001-demo", "messageId": "alpha" },
+                        { "chatId": "demo/0002-due", "messageId": "gamma" },
+                    ]),
+                ),
+                prop_in(
+                    "n_only",
+                    "Solo qui",
+                    json!([{ "chatId": "demo/0002-due", "messageId": "gamma" }]),
+                ),
+            ],
+            &[],
+        );
+        let cat = load_catalog(&root);
+
+        assert_eq!(
+            resolve_earlier_concepts(&cat, &["n_g".into()], Some("demo/due#")),
+            Ok(vec!["demo/demo#alpha".into()])
+        );
+        let err = resolve_earlier_concepts(&cat, &["n_only".into()], Some("demo/due#"))
+            .expect_err("own-lesson concept is rejected");
+        assert!(err.contains("has no node in an earlier lesson"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_earlier_concepts_rejects_unknown_and_unmapped_ids() {
+        let root = make_data("resolve-rejects");
+        write_graph(
+            &root,
+            &[prop_in("n_unmapped", "Senza nodo", born_in("demo/0001-demo"))],
+            &[],
+        );
+        let cat = load_catalog(&root);
+
+        let unknown = resolve_earlier_concepts(&cat, &["n_zzz".into()], None)
+            .expect_err("unknown id is rejected");
+        assert!(unknown.contains("search_concepts"), "{unknown}");
+
+        let unmapped = resolve_earlier_concepts(&cat, &["n_unmapped".into()], None)
+            .expect_err("unmapped id is rejected");
+        assert!(unmapped.contains("has no node in an earlier lesson"), "{unmapped}");
         let _ = fs::remove_dir_all(&root);
     }
 }

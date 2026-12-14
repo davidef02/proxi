@@ -188,6 +188,67 @@ impl FakeHost {
     pub fn set_semantic(&self, semantic: Arc<SemanticSearch>) {
         *self.semantic.lock().expect("fake lock") = semantic;
     }
+
+    /// An earlier lesson on disk: `courses/<course>/lessons/<filename>`, metadata slug `slug`
+    /// (lessonNumber from the 4-digit filename prefix, else 1), one axiom node per id.
+    pub fn write_lesson_doc(&self, course: &str, filename: &str, slug: &str, node_ids: &[&str]) {
+        let dir = self.data_root().join("courses").join(course).join("lessons");
+        fs::create_dir_all(&dir).expect("create fake lessons dir");
+        let lesson_number: i64 = filename
+            .get(..4)
+            .filter(|prefix| prefix.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|prefix| prefix.parse().ok())
+            .unwrap_or(1);
+        let nodes: Vec<Value> = node_ids
+            .iter()
+            .map(|node_id| {
+                json!({
+                    "nodeId": node_id,
+                    "title": node_id,
+                    "tier": "axiom",
+                    "content": "x",
+                })
+            })
+            .collect();
+        let doc = json!({
+            "metadata": {
+                "lessonNumber": lesson_number,
+                "topic": slug,
+                "title": slug,
+                "slug": slug,
+                "dateCreated": "",
+                "dateModified": "",
+                "version": "1",
+            },
+            "nodes": nodes,
+        });
+        fs::write(
+            dir.join(filename),
+            format!("<script type=\"application/json\" id=\"lesson-data\">{doc}</script>"),
+        )
+        .expect("write fake lesson doc");
+    }
+
+    /// Replaces graph/nodes.jsonl with one proposition per (id, chatId, messageId).
+    pub fn write_concepts(&self, concepts: &[(&str, &str, &str)]) {
+        let dir = self.data_root().join("graph");
+        fs::create_dir_all(&dir).expect("create fake graph dir");
+        let mut text = String::new();
+        for (id, chat_id, message_id) in concepts {
+            let line = json!({
+                "id": id,
+                "name": id,
+                "statement": format!("{id} vale."),
+                "aliases": [],
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "provenance": [{"chatId": chat_id, "messageId": message_id}],
+            })
+            .to_string();
+            text.push_str(&line);
+            text.push('\n');
+        }
+        fs::write(dir.join("nodes.jsonl"), text).expect("write fake concepts");
+    }
 }
 
 impl ToolHost for FakeHost {
