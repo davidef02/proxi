@@ -39,6 +39,21 @@ describe("agent docs", () => {
     }
     if (r.status !== 1) assert.fail(r.stderr);
   });
+
+  it("teach prompt and teach skill state the interleaving rule and its exemption", () => {
+    for (const rel of ["app/prompts/teach.md", "skills/teach/SKILL.md"]) {
+      const text = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+      assert.ok(
+        text.includes("**Interleaving (one per lesson, required).**"),
+        `${rel} missing interleaving heading`
+      );
+      assert.ok(text.includes("`alsoTests`"), `${rel} missing \`alsoTests\``);
+      assert.ok(
+        text.includes("Exemption: when no earlier lesson has any concept"),
+        `${rel} missing exemption sentence`
+      );
+    }
+  });
 });
 
 const QUESTION_TYPES = [
