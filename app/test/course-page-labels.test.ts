@@ -8,6 +8,7 @@ const FILES = [
   "app/web/src/pages/CoursePage.tsx",
   "app/web/src/components/NextAction.tsx",
   "app/web/src/components/NextStep.tsx",
+  "app/web/src/pages/AnkiGuidePage.tsx",
 ];
 
 describe("course page labels", () => {

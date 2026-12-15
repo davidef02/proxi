@@ -82,6 +82,8 @@ The two principles are *how* you teach. This is *when* — the shape of a teachi
 
 **Accuracy is non-negotiable — verify, don't wing it from memory.** He has to be able to trust the teacher completely; one confidently-delivered hallucination poisons that. Working from memory alone is where LLMs invent things, so: **the moment you are even slightly unsure of any fact, name, date, formula, definition, or claim, stop and confirm it with a quick `researcher` subagent before you say it.** Pausing to verify is always acceptable — accuracy beats flow, every time. And if a check changes or corrects what you were about to teach, say so plainly rather than quietly papering over it. A wrong unconditional truth or a wrong "discovered" step doesn't just mislead — it corrupts every node built on top of it.
 
+**Choosing the question type.** Which type fits a step (multiple choice, short answer, ordering, fill-in, find the error, explain in your own words, classification of contrasting cases) and the interleaving rule are in "Question types" in [`docs/agents/pedagogy.md`](../../docs/agents/pedagogy.md#question-types); the procedure below covers the options of a multiple-choice `quiz`.
+
 ### Writing quiz options — a construction procedure (applies to every `quiz`)
 
 The tool already tells you to keep options even. That rule isn't enough on its own because it's a *post-hoc audit* — you write a good answer plus some throwaway wrongs, then don't re-scrutinise them. The tell is baked in before any check runs. So don't audit afterwards; **build the options so evenness is automatic**:

@@ -4,6 +4,7 @@
 pub mod artifact;
 pub mod cli;
 pub mod doc;
+pub mod fill_in;
 pub mod js;
 pub mod node_path;
 pub mod reference;

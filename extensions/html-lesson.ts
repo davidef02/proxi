@@ -70,6 +70,14 @@ export interface QuizCheckpointData {
   correctIndex?: number;
   explanation: string;
   misconceptions?: QuizDistractorMisconception[];
+  /** Absent or "mcq": multiple choice. */
+  type?: "mcq" | "ordering" | "fill-in";
+  /** Ordering: the steps in their correct order; the lesson shuffles them. */
+  steps?: string[];
+  /** Fill-in: the sentence, ___ per blank. */
+  text?: string;
+  /** Fill-in: accepted answers per blank. */
+  blanks?: string[][];
 }
 
 export interface NodeVisual {

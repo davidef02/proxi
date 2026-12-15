@@ -1,4 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+// Chromium's fake media device stands in for the microphone; only the dictation test listens to it.
+test.use({
+  launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+  permissions: ["microphone"],
+});
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
 const PLAN = {
@@ -296,6 +302,50 @@ test("turn error: non-retryable error shown once without Riprova", async ({ page
   await expect(page.getByRole("button", { name: "Riprova" })).toHaveCount(0);
 });
 
+/** Serves a fixed session snapshot: the GET route answers it and the session SSE stream emits it once. */
+async function mockSessionSnapshot(page: Page, id: string, state: Record<string, unknown>) {
+  await page.route(`**/api/sessions/${id}`, (route) => route.fulfill({ json: state }));
+  await page.addInitScript(
+    ({ sessionId, snapshot }) => {
+      const NativeEventSource = window.EventSource;
+      window.EventSource = class extends EventTarget {
+        readonly url: string;
+        readonly withCredentials: boolean;
+        readonly readyState = 1;
+        readonly CONNECTING = 0;
+        readonly OPEN = 1;
+        readonly CLOSED = 2;
+        onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
+        onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
+        onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
+        private inner: EventSource | null = null;
+        constructor(url: string | URL, init?: EventSourceInit) {
+          super();
+          const s = String(url);
+          this.url = s;
+          this.withCredentials = Boolean(init?.withCredentials);
+          if (!s.endsWith(`/api/sessions/${sessionId}/events`)) {
+            this.inner = new NativeEventSource(url, init);
+            this.inner.onopen = (ev) => this.onopen?.call(this as unknown as EventSource, ev);
+            this.inner.onmessage = (ev) => this.onmessage?.call(this as unknown as EventSource, ev);
+            this.inner.onerror = (ev) => this.onerror?.call(this as unknown as EventSource, ev);
+            return;
+          }
+          queueMicrotask(() => {
+            const ev = new MessageEvent("message", { data: JSON.stringify({ type: "snapshot", state: snapshot }) });
+            this.onmessage?.call(this as unknown as EventSource, ev);
+            this.dispatchEvent(ev);
+          });
+        }
+        close() {
+          this.inner?.close();
+        }
+      } as unknown as typeof EventSource;
+    },
+    { sessionId: id, snapshot: state },
+  );
+}
+
 test("turn error: stays visible above a pending dock card when composer is hidden", async ({ page }) => {
   const id = "e2e-pending-error";
   const state = {
@@ -343,46 +393,7 @@ test("turn error: stays visible above a pending dock card when composer is hidde
     ],
   };
 
-  await page.route(`**/api/sessions/${id}`, (route) => route.fulfill({ json: state }));
-  await page.addInitScript(
-    ({ sessionId, snapshot }) => {
-      const NativeEventSource = window.EventSource;
-      window.EventSource = class extends EventTarget {
-        readonly url: string;
-        readonly withCredentials: boolean;
-        readonly readyState = 1;
-        readonly CONNECTING = 0;
-        readonly OPEN = 1;
-        readonly CLOSED = 2;
-        onopen: ((this: EventSource, ev: Event) => unknown) | null = null;
-        onmessage: ((this: EventSource, ev: MessageEvent) => unknown) | null = null;
-        onerror: ((this: EventSource, ev: Event) => unknown) | null = null;
-        private inner: EventSource | null = null;
-        constructor(url: string | URL, init?: EventSourceInit) {
-          super();
-          const s = String(url);
-          this.url = s;
-          this.withCredentials = Boolean(init?.withCredentials);
-          if (!s.endsWith(`/api/sessions/${sessionId}/events`)) {
-            this.inner = new NativeEventSource(url, init);
-            this.inner.onopen = (ev) => this.onopen?.call(this as unknown as EventSource, ev);
-            this.inner.onmessage = (ev) => this.onmessage?.call(this as unknown as EventSource, ev);
-            this.inner.onerror = (ev) => this.onerror?.call(this as unknown as EventSource, ev);
-            return;
-          }
-          queueMicrotask(() => {
-            const ev = new MessageEvent("message", { data: JSON.stringify({ type: "snapshot", state: snapshot }) });
-            this.onmessage?.call(this as unknown as EventSource, ev);
-            this.dispatchEvent(ev);
-          });
-        }
-        close() {
-          this.inner?.close();
-        }
-      } as unknown as typeof EventSource;
-    },
-    { sessionId: id, snapshot: state },
-  );
+  await mockSessionSnapshot(page, id, state);
 
   await page.goto(`/#/s/${id}`);
   await expect(page.getByText("Quanto fa 1+1?")).toBeVisible();
@@ -414,4 +425,406 @@ test("sidebar menu: Chiudi sessione closes the session and keeps it listed", asy
   await expect(menu.getByRole("menuitem", { name: "Chiudi sessione" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
+});
+
+for (const h of [800, 550] as const) {
+  test(`free-answer dock: text area, dictation, Non lo so, confidence, no document scroll at height ${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: h });
+    await freshSession(page);
+    await send(
+      page,
+      "FAKE:tool:quiz:" +
+        b64({
+          kind: "probe",
+          type: "explain",
+          question: "Perché il cielo è blu?",
+          explanation: "Diffusione di Rayleigh.",
+        }),
+    );
+    const dock = page.locator("[data-dock]");
+    await expect(dock.getByLabel("La tua risposta")).toBeVisible();
+    await expect(dock.getByRole("button", { name: "Dettatura vocale (Ctrl+D)" })).toBeVisible();
+    await expect(dock.getByRole("button", { name: "Non lo so" })).toBeVisible();
+    await expect(dock.getByRole("radiogroup", { name: "Quanto sei sicuro?" })).toBeVisible();
+    let m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+
+    // Typing a free answer clears a pressed "Non lo so" (the typed text is the answer).
+    const noIdea = dock.getByRole("button", { name: "Non lo so" });
+    await noIdea.click();
+    await expect(noIdea).toHaveAttribute("aria-pressed", "true");
+    await dock.getByLabel("La tua risposta").fill("Per la diffusione della luce");
+    await expect(noIdea).toHaveAttribute("aria-pressed", "false");
+
+    await dock.getByLabel("La tua risposta").fill("parola ".repeat(300));
+    m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+
+    await dock.getByRole("button", { name: /Invia/ }).click();
+    await expect(page.getByText("In attesa di correzione")).toBeVisible();
+
+    await send(
+      page,
+      "FAKE:tool:grade_answer:" +
+        b64({
+          outcome: "partial",
+          diagnosis: "Manca la lunghezza d'onda.",
+        }),
+    );
+    await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
+    await expect(page.getByText("Manca la lunghezza d'onda.")).toBeVisible();
+    m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+  });
+}
+
+test("short answer: Mostra opzioni reveals the options and a right choice shows Parziale", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "short-answer",
+        question: "Quanto fa 2+2?",
+        options: [{ label: "3" }, { label: "4" }],
+        correctAnswer: "4",
+        explanation: "Fa 4.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  await expect(dock.locator("button[aria-pressed]")).toHaveCount(1);
+  await dock.getByRole("button", { name: "Mostra opzioni" }).click();
+  await expect(dock.locator("button[aria-pressed]")).toHaveCount(3);
+  await dock.locator("button[aria-pressed]").filter({ hasText: "4" }).click();
+  await dock.getByRole("button", { name: /Invia/ }).click();
+  await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
+});
+
+test("a quiz answered before free answers renders as before", async ({ page }) => {
+  const id = "e2e-legacy-quiz";
+  const state = {
+    id,
+    config: { kind: "teach", course: "demo" },
+    title: "Legacy quiz check",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:01Z",
+    status: "idle",
+    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, turns: 1 },
+    pendingRequestId: null,
+    plan: null,
+    exercises: [],
+    items: [
+      {
+        id: "q-legacy-1",
+        at: "2026-01-01T00:00:00Z",
+        kind: "quiz",
+        requestId: "req-legacy-1",
+        displayOrder: [0, 1],
+        input: {
+          kind: "probe",
+          question: "Quanto fa 1+1?",
+          options: [{ label: "2" }, { label: "3" }],
+          explanation: "Fa 2.",
+          correctAnswer: "2",
+        },
+        result: {
+          selected: ["2"],
+          dontKnow: false,
+          confidence: 80,
+          correct: true,
+        },
+      },
+    ],
+  };
+
+  await mockSessionSnapshot(page, id, state);
+
+  await page.goto(`/#/s/${id}`);
+  await expect(page.getByText("Corretta", { exact: true })).toBeVisible();
+  await expect(page.getByText("2", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fa 2.")).toBeVisible();
+  await expect(page.getByText("Sicurezza 80%")).toBeVisible();
+  await expect(page.getByText("In attesa di correzione")).toHaveCount(0);
+});
+
+test.describe("dictation on a free answer", () => {
+  test("dictation on a free answer: Ctrl+D records, the transcript fills the text area, the grade lands", async ({ page }) => {
+    await page.route("**/api/transcribe", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ text: "Per la diffusione della luce" }) }),
+    );
+    await freshSession(page);
+    await send(
+      page,
+      "FAKE:tool:quiz:" +
+        b64({
+          kind: "probe",
+          type: "explain",
+          question: "Perché il cielo è blu?",
+          explanation: "Diffusione di Rayleigh.",
+        }),
+    );
+    const dock = page.locator("[data-dock]");
+    const textArea = dock.getByLabel("La tua risposta");
+    await expect(textArea).toBeVisible();
+
+    await dock.getByRole("button", { name: "Dettatura vocale (Ctrl+D)" }).click();
+    await dock.getByRole("button", { name: "Ferma registrazione" }).click();
+    await expect(textArea).toHaveValue("Per la diffusione della luce", { timeout: 15_000 });
+    await expect(dock.getByRole("button", { name: "Non lo so" })).toHaveAttribute("aria-pressed", "false");
+
+    await dock.getByRole("button", { name: /Invia/ }).click();
+    await expect(page.getByText("In attesa di correzione")).toBeVisible();
+    await send(
+      page,
+      "FAKE:tool:grade_answer:" +
+        b64({ outcome: "partial", diagnosis: "Manca la lunghezza d'onda." }),
+    );
+    await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
+    await expect(page.getByText("Manca la lunghezza d'onda.")).toBeVisible();
+  });
+});
+
+const blurAll = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+const stepTexts = (dock: Locator) => dock.getByTestId("dock-step").allInnerTexts();
+
+for (const h of [800, 550] as const) {
+  test(`ordering dock: 8 steps, ↑↓ and Enter, 1..8 do nothing, no document scroll at height ${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: h });
+    await freshSession(page);
+    await send(
+      page,
+      "FAKE:tool:quiz:" +
+        b64({
+          kind: "probe",
+          type: "ordering",
+          question: "Metti in ordine i passi.",
+          steps: ["Passo 1", "Passo 2", "Passo 3", "Passo 4", "Passo 5", "Passo 6", "Passo 7", "Passo 8"],
+          explanation: "Dal primo all'ottavo.",
+        }),
+    );
+    const dock = page.locator("[data-dock]");
+    await expect(dock.getByTestId("dock-step")).toHaveCount(8);
+
+    let m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+    if (h === 550) {
+      expect(await page.locator("[data-dock-scroll-area]").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+
+    await blurAll(page);
+    const before = await stepTexts(dock);
+    for (const k of ["1", "2", "8"]) await page.keyboard.press(k);
+    expect(await stepTexts(dock)).toEqual(before);
+    await expect(dock.locator('button[aria-pressed="true"]')).toHaveCount(0);
+
+    await dock.getByTestId("dock-step").nth(0).getByRole("button", { name: "Sposta giù" }).focus();
+    await page.keyboard.press("ArrowDown");
+    const afterDown = await stepTexts(dock);
+    const firstLabel = before[0].match(/Passo \d+/)![0];
+    expect(afterDown[1]).toContain(firstLabel);
+    await page.keyboard.press("ArrowUp");
+    expect(await stepTexts(dock)).toEqual(before);
+
+    for (let t = 0; t < 8; t++) {
+      const current = await stepTexts(dock);
+      const i = current.findIndex((txt) => txt.includes(`Passo ${t + 1}`));
+      expect(i).toBeGreaterThanOrEqual(t);
+      for (let j = i; j > t; j--) {
+        await dock.getByTestId("dock-step").nth(j).getByRole("button", { name: "Sposta su" }).click();
+      }
+    }
+
+    await blurAll(page);
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Corretta", { exact: true })).toBeVisible();
+    await expect(page.locator('[data-testid="quiz-step"][data-misplaced="false"]')).toHaveCount(8);
+
+    m = await noScroll(page);
+    expect(m.v).toBeLessThanOrEqual(1);
+    expect(m.h).toBeLessThanOrEqual(1);
+  });
+}
+
+test("classification dock: one category per case, 1..N do nothing, the card marks the misplaced cases", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "classification",
+        question: "Pari o dispari?",
+        categories: ["Pari", "Dispari"],
+        cases: [
+          { text: "Numero 2", category: "Pari" },
+          { text: "Numero 4", category: "Pari" },
+          { text: "Numero 6", category: "Pari" },
+          { text: "Numero 1", category: "Dispari" },
+          { text: "Numero 3", category: "Dispari" },
+          { text: "Numero 5", category: "Dispari" },
+        ],
+        explanation: "Pari se divisibile per 2.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  const cases = dock.getByTestId("dock-case");
+  await expect(cases).toHaveCount(6);
+
+  await blurAll(page);
+  await page.keyboard.press("1");
+  await page.keyboard.press("2");
+  await expect(dock.locator('button[aria-pressed="true"]')).toHaveCount(0);
+
+  for (let i = 0; i < 6; i++) {
+    const row = cases.nth(i);
+    const txt = await row.innerText();
+    const cat =
+      txt.includes("Numero 2") || txt.includes("Numero 4") || txt.includes("Numero 6")
+        ? "Pari"
+        : txt.includes("Numero 1")
+          ? "Dispari"
+          : "Pari";
+    await row.getByRole("button", { name: cat, exact: true }).click();
+  }
+
+  const submit = dock.getByRole("button", { name: /Invia/ });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+
+  await expect(page.getByText("Parziale", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-testid="quiz-case"][data-misplaced="true"]')).toHaveCount(2);
+  await expect(page.getByText("giusta: Dispari")).toHaveCount(2);
+  await expect(page.getByText("4 su 6 nella categoria giusta")).toBeVisible();
+});
+
+test("ordering dock: moving a step clears Non lo so and submits the order", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "ordering",
+        question: "Metti in ordine.",
+        steps: ["Primo", "Secondo", "Terzo"],
+        explanation: "Ordine crescente.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  const dontKnowBtn = dock.getByRole("button", { name: "Non lo so" });
+  await dontKnowBtn.click();
+  await expect(dontKnowBtn).toHaveAttribute("aria-pressed", "true");
+
+  await dock.getByTestId("dock-step").nth(0).getByRole("button", { name: "Sposta giù" }).click();
+  await expect(dontKnowBtn).toHaveAttribute("aria-pressed", "false");
+
+  const answerReq = page.waitForRequest((req) => req.url().endsWith("/answer") && req.method() === "POST");
+  await dock.getByRole("button", { name: /Invia/ }).click();
+  const body = (await answerReq).postDataJSON() as { answer: { dontKnow: boolean; order?: number[] } };
+  expect(body.answer.dontKnow).toBe(false);
+  expect(body.answer.order).toHaveLength(3);
+  await expect(page.getByTestId("quiz-step")).toHaveCount(3);
+});
+
+test("fill-in dock: typed blanks go to the tutor, the grade lands", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "fill-in",
+        question: "Completa la frase.",
+        text: "Con $\\lambda$ piccolo, la luce blu si ___ di più perché ha ___ più corta.",
+        blanks: ["diffonde", "lunghezza d'onda"],
+        explanation: "Diffusione di Rayleigh.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  await expect(dock.locator(".katex")).toHaveCount(1);
+  const firstText = dock.locator(".prose-inline").first();
+  await expect(firstText.locator("> div")).toHaveCSS("display", "inline");
+  const firstInput = dock.getByLabel("Spazio 1");
+  const textBox = await firstText.boundingBox();
+  const inputBox = await firstInput.boundingBox();
+  expect(textBox).not.toBeNull();
+  expect(inputBox).not.toBeNull();
+  expect(Math.abs(inputBox!.y - textBox!.y)).toBeLessThan(inputBox!.height);
+  await firstInput.fill("diffonde");
+  const second = dock.getByLabel("Spazio 2");
+  await second.fill("lunghezza d'onda");
+  await second.press("Enter");
+
+  await expect(page.getByText("In attesa di correzione")).toBeVisible();
+  await expect(page.getByTestId("quiz-blank")).toHaveCount(2);
+  await expect(page.locator(".katex")).toHaveCount(1);
+  const cardInline = page.locator("section .prose-inline").first();
+  await expect(cardInline.locator("> div")).toHaveCSS("display", "inline");
+  const cardTextBox = await cardInline.boundingBox();
+  const cardBlankBox = await page.getByTestId("quiz-blank").first().boundingBox();
+  expect(cardTextBox).not.toBeNull();
+  expect(cardBlankBox).not.toBeNull();
+  expect(Math.abs(cardBlankBox!.y - cardTextBox!.y)).toBeLessThan(cardBlankBox!.height);
+
+  await send(
+    page,
+    "FAKE:tool:grade_answer:" +
+      b64({ outcome: "correct", diagnosis: "Entrambi gli spazi sono giusti." }),
+  );
+  await expect(page.getByText("Corretta", { exact: true })).toBeVisible();
+  await expect(page.getByText("Entrambi gli spazi sono giusti.")).toBeVisible();
+});
+
+test("fill-in dock: Ctrl+D does not record or call transcribe", async ({ page }) => {
+  let transcribeCalls = 0;
+  await page.route("**/api/transcribe", (route) => {
+    transcribeCalls++;
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ text: "ignored" }) });
+  });
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        type: "fill-in",
+        question: "Completa.",
+        text: "La luce si ___ nell'aria.",
+        blanks: ["diffonde"],
+        explanation: "Diffusione.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  await expect(dock.getByLabel("Spazio 1")).toBeVisible();
+  await page.keyboard.press("Control+d");
+  await expect(dock.getByRole("button", { name: "Ferma registrazione" })).toHaveCount(0);
+  await page.keyboard.press("Control+d");
+  expect(transcribeCalls).toBe(0);
+});
+
+test("multiple choice: pressing 1 still selects the first option", async ({ page }) => {
+  await freshSession(page);
+  await send(
+    page,
+    "FAKE:tool:quiz:" +
+      b64({
+        kind: "probe",
+        question: "Quanto fa 1+1?",
+        options: [{ label: "2" }, { label: "3" }],
+        correctAnswer: "2",
+        explanation: "Fa 2.",
+      }),
+  );
+  const dock = page.locator("[data-dock]");
+  await expect(dock.locator("button[aria-pressed]")).toHaveCount(3);
+  await blurAll(page);
+  await page.keyboard.press("1");
+  await expect(dock.locator('button[aria-pressed="true"]')).toHaveCount(1);
 });

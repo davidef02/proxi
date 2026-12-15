@@ -373,12 +373,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_connection_is_fetch_failed() {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .expect("bind a port to drop");
-        let port = listener.local_addr().expect("addr").port();
-        drop(listener);
-        let anki = client(&format!("http://127.0.0.1:{port}"));
+        let anki = client("http://127.0.0.1:1");
 
         // Long timeout: Windows takes a while to refuse, and that must not read as a timeout.
         let response = anki

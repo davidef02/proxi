@@ -690,3 +690,284 @@ async fn mcp_tools_match_the_node_golden() {
 
     server.shutdown().await;
 }
+
+/// AC2/AC4/AC5 over HTTP: tutor-graded explain quiz, refusal of quiz/finish while ungraded,
+/// `grade_answer` recording to session + `progress.jsonl`, and `short-answer` with revealed options.
+#[tokio::test(flavor = "multi_thread")]
+async fn tutor_graded_quiz_records_outcome_and_diagnosis() {
+    require_fake_engine();
+    let golden = cli_golden::golden("mcp-tools");
+
+    let dir = common::temp_dir("tutor-graded-quiz");
+    let repo = dir.0.join("repo");
+    let data = dir.0.join("data");
+    fs::create_dir_all(&repo).expect("create repo");
+    fs::create_dir_all(&data).expect("create data");
+    write_seed(&repo, &golden["seed"]);
+    write_data_seed(&data, &golden["dataSeed"]);
+    let template = common::repo_root()
+        .join("assets")
+        .join("lesson-template.html");
+    fs::create_dir_all(repo.join("assets")).expect("create the repo assets dir");
+    fs::copy(&template, repo.join("assets").join("lesson-template.html"))
+        .unwrap_or_else(|error| panic!("copy {}: {error}", template.display()));
+
+    let server = start(fake_engine_options(&repo, &data))
+        .await
+        .expect("start Rust server");
+    let client = Client::new();
+    let token = server.sessions.token();
+
+    let mut create_body = golden["sessions"][1]["createBody"].clone();
+    create_body["ankiOptIn"] = json!(false);
+    let response = post(&client, &server, "/api/sessions", &create_body.to_string()).await;
+    assert_eq!(response.status(), StatusCode::OK, "POST /api/sessions");
+    let created = body_json(response).await;
+    let session_id = created["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no id in {created}"))
+        .to_string();
+    wait_for(&client, &server, &session_id, "idle").await;
+
+    let mcp_path = format!("/mcp/{session_id}");
+    let rpc = |id: u64, name: &str, arguments: Value| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": { "name": name, "arguments": arguments },
+        })
+        .to_string()
+    };
+
+    // (a) Explain quiz answered with free text -> awaitingGrade: true.
+    let typed_text = "Per la diffusione della luce";
+    let pending = tokio::spawn(mcp_request(
+        client.clone(),
+        server.url.clone(),
+        mcp_path.clone(),
+        rpc(
+            1,
+            "quiz",
+            json!({
+                "kind": "probe",
+                "type": "explain",
+                "question": "Perché il cielo è blu?",
+                "explanation": "Diffusione di Rayleigh.",
+            }),
+        ),
+        token.clone(),
+    ));
+    let request_id = pending_card(&client, &server.url, &session_id).await;
+    let answer_body = json!({
+        "requestId": request_id,
+        "kind": "quiz",
+        "answer": {
+            "selected": [],
+            "dontKnow": false,
+            "confidence": 70,
+            "text": typed_text,
+        },
+    });
+    let response = post(
+        &client,
+        &server,
+        &format!("/api/sessions/{session_id}/answer"),
+        &answer_body.to_string(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "(a) POST answer");
+    let reply = response_body(pending.await.expect("(a) pending quiz")).await;
+    assert_eq!(reply["result"]["isError"], json!(false), "(a) {reply}");
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("(a) text");
+    assert!(text.contains("\"awaitingGrade\":true"), "(a) {text}");
+    assert!(text.contains(typed_text), "(a) {text}");
+
+    // (b) A second quiz is refused while ungraded and leaves no pending card.
+    let response = mcp_request(
+        client.clone(),
+        server.url.clone(),
+        mcp_path.clone(),
+        rpc(
+            2,
+            "quiz",
+            json!({
+                "kind": "probe",
+                "question": "Quanto fa 2+2?",
+                "options": [{"label": "3"}, {"label": "4"}],
+                "correctAnswer": "4",
+                "explanation": "Fa 4.",
+            }),
+        ),
+        token.clone(),
+    )
+    .await;
+    let reply = response_body(response).await;
+    assert_eq!(reply["result"]["isError"], json!(true), "(b) {reply}");
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("(b) text");
+    assert!(text.contains("grade_answer"), "(b) {text}");
+    let state = body_json(
+        client
+            .get(format!("{}/api/sessions/{session_id}", server.url))
+            .send()
+            .await
+            .expect("(b) GET session"),
+    )
+    .await;
+    assert_eq!(state["pendingRequestId"], Value::Null, "(b) pendingRequestId");
+
+    // (c) finish_lesson is also refused while ungraded.
+    let response = mcp_request(
+        client.clone(),
+        server.url.clone(),
+        mcp_path.clone(),
+        rpc(
+            3,
+            "finish_lesson",
+            json!({
+                "recordTitle": "r",
+                "summary": "s",
+                "evidence": "e",
+                "implications": "i",
+            }),
+        ),
+        token.clone(),
+    )
+    .await;
+    let reply = response_body(response).await;
+    assert_eq!(reply["result"]["isError"], json!(true), "(c) {reply}");
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("(c) text");
+    assert!(text.contains("grade_answer"), "(c) {text}");
+
+    // (d) grade_answer settles the item and appends to progress.jsonl.
+    let diagnosis = "Hai colto la diffusione ma non la dipendenza dalla lunghezza d'onda.";
+    let response = mcp_request(
+        client.clone(),
+        server.url.clone(),
+        mcp_path.clone(),
+        rpc(
+            4,
+            "grade_answer",
+            json!({
+                "outcome": "partial",
+                "diagnosis": diagnosis,
+            }),
+        ),
+        token.clone(),
+    )
+    .await;
+    let reply = response_body(response).await;
+    assert_eq!(reply["result"]["isError"], json!(false), "(d) {reply}");
+
+    let state = body_json(
+        client
+            .get(format!("{}/api/sessions/{session_id}", server.url))
+            .send()
+            .await
+            .expect("(d) GET session"),
+    )
+    .await;
+    let explain_item = state["items"]
+        .as_array()
+        .expect("items array")
+        .iter()
+        .find(|item| {
+            item["kind"] == "quiz" && item["input"]["type"].as_str() == Some("explain")
+        })
+        .unwrap_or_else(|| panic!("no explain quiz item in {state}"));
+    assert_eq!(explain_item["result"]["outcome"], json!("partial"));
+    assert_eq!(explain_item["result"]["correct"], json!(false));
+    assert_eq!(explain_item["result"]["diagnosis"], json!(diagnosis));
+    assert_eq!(explain_item["result"]["text"], json!(typed_text));
+
+    let ledger_path = data.join("courses").join("demo").join("progress.jsonl");
+    let ledger_raw = fs::read_to_string(&ledger_path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", ledger_path.display()));
+    let last_line = ledger_raw
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .expect("non-empty progress.jsonl line");
+    let entry: Value = serde_json::from_str(last_line).expect("parse progress.jsonl line");
+    assert_eq!(entry["outcome"], json!("partial"));
+    assert_eq!(entry["diagnosis"], json!(diagnosis));
+    assert_eq!(entry["type"], json!("explain"));
+    assert_eq!(entry["correct"], json!(false));
+
+    // (e) short-answer with revealedOptions is graded partial by the app; no grade_answer needed.
+    let pending = tokio::spawn(mcp_request(
+        client.clone(),
+        server.url.clone(),
+        mcp_path.clone(),
+        rpc(
+            5,
+            "quiz",
+            json!({
+                "kind": "probe",
+                "type": "short-answer",
+                "question": "Quanto fa 2+2?",
+                "options": [{"label": "3"}, {"label": "4"}],
+                "correctAnswer": "4",
+                "explanation": "Fa 4.",
+            }),
+        ),
+        token.clone(),
+    ));
+    let request_id = pending_card(&client, &server.url, &session_id).await;
+    let answer_body = json!({
+        "requestId": request_id,
+        "kind": "quiz",
+        "answer": {
+            "selected": ["4"],
+            "dontKnow": false,
+            "revealedOptions": true,
+        },
+    });
+    let response = post(
+        &client,
+        &server,
+        &format!("/api/sessions/{session_id}/answer"),
+        &answer_body.to_string(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "(e) POST answer");
+    let reply = response_body(pending.await.expect("(e) pending quiz")).await;
+    assert_eq!(reply["result"]["isError"], json!(false), "(e) {reply}");
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .expect("(e) text");
+    assert!(text.contains("\"outcome\":\"partial\""), "(e) {text}");
+
+    let ledger_raw = fs::read_to_string(&ledger_path).expect("read progress.jsonl after (e)");
+    let last_line = ledger_raw
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .expect("non-empty progress.jsonl line after (e)");
+    let entry: Value = serde_json::from_str(last_line).expect("parse progress.jsonl line (e)");
+    assert_eq!(entry["outcome"], json!("partial"));
+
+    let response = mcp_request(
+        client.clone(),
+        server.url.clone(),
+        mcp_path,
+        rpc(
+            6,
+            "grade_answer",
+            json!({
+                "outcome": "correct",
+                "diagnosis": "Non dovrebbe servire.",
+            }),
+        ),
+        token,
+    )
+    .await;
+    let reply = response_body(response).await;
+    assert_eq!(reply["result"]["isError"], json!(true), "(e) grade_answer {reply}");
+
+    server.shutdown().await;
+}

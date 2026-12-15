@@ -8,6 +8,7 @@ const SessionPage = lazy(() => import("./session/SessionPage.tsx").then((m) => (
 const LessonPage = lazy(() => import("./lesson/LessonPage.tsx").then((m) => ({ default: m.LessonPage })));
 const ReferencePage = lazy(() => import("./lesson/DocBody.tsx").then((m) => ({ default: m.ReferencePage })));
 const ExercisePage = lazy(() => import("./exercise/ExercisePage.tsx").then((m) => ({ default: m.ExercisePage })));
+const AnkiGuidePage = lazy(() => import("./pages/AnkiGuidePage.tsx").then((m) => ({ default: m.AnkiGuidePage })));
 
 export function App() {
   const route = useRoute();
@@ -20,6 +21,7 @@ export function App() {
         {route.name === "lesson" && <LessonPage key={route.path} path={route.path} node={route.node} />}
         {route.name === "reference" && <ReferencePage key={route.path} path={route.path} />}
         {route.name === "exercise" && <ExercisePage key={`${route.course}/${route.exercise}`} course={route.course} exercise={route.exercise} sessionId={route.sessionId} />}
+        {route.name === "ankiGuide" && <AnkiGuidePage />}
       </Suspense>
     </Shell>
   );
