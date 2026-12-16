@@ -148,6 +148,13 @@
                             ]
                           }
                         },
+                        "alsoTests": {
+                          "description": "n_… ids of concepts from earlier lessons (any course) this question also tests, exactly as search_concepts, browse_concepts or open_concept returned them; the answer updates them on the map too. At least one quiz per lesson carries one, unless no earlier lesson has a concept yet.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "steps": {
                           "description": "ordering: 2 to 8 steps written in the right order; the app shuffles them.",
                           "minItems": 2,
@@ -759,6 +766,13 @@
                               "value",
                               "misconception"
                             ]
+                          }
+                        },
+                        "alsoTests": {
+                          "description": "n_… ids of concepts from earlier lessons (any course) this question also tests, exactly as search_concepts, browse_concepts or open_concept returned them; the answer updates them on the map too. At least one quiz per lesson carries one, unless no earlier lesson has a concept yet.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
                           }
                         },
                         "steps": {
@@ -1887,6 +1901,13 @@
                               "value",
                               "misconception"
                             ]
+                          }
+                        },
+                        "alsoTests": {
+                          "description": "n_… ids of concepts from earlier lessons (any course) this question also tests, exactly as search_concepts, browse_concepts or open_concept returned them; the answer updates them on the map too. At least one quiz per lesson carries one, unless no earlier lesson has a concept yet.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
                           }
                         },
                         "steps": {
