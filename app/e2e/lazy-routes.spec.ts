@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 
-const BASE = "http://127.0.0.1:4399";
+const BASE = `http://127.0.0.1:${Number(process.env.E2E_PORT) || 4399}`;
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 function readAllowedScripts(): Set<string> {

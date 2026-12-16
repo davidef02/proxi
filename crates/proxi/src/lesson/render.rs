@@ -523,6 +523,81 @@ fn render_fill_in_quiz(quiz: &Value) -> String {
     )
 }
 
+fn render_classification_quiz(quiz: &Value) -> String {
+    let categories: Vec<&str> = quiz
+        .get("categories")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().map(|v| text(Some(v))).collect())
+        .unwrap_or_default();
+    let cases = quiz
+        .get("cases")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let mut cases_html = String::new();
+    let mut solution = String::new();
+    for (i, case) in cases.iter().enumerate() {
+        let case_text = text(case.get("text"));
+        let category = text(case.get("category"));
+        let k: isize = categories
+            .iter()
+            .position(|&c| c == category)
+            .map_or(-1, |idx| idx as isize);
+        let choices: String = categories
+            .iter()
+            .enumerate()
+            .map(|(j, cat)| {
+                format!(
+                    "<button type=\"button\" class=\"quiz-class-choice\" data-category=\"{j}\" aria-pressed=\"false\">{}</button>",
+                    escape_html(cat)
+                )
+            })
+            .collect();
+        let escaped_text = escape_html(case_text);
+        cases_html.push_str(&format!(
+            "<li class=\"quiz-class-case\" data-case=\"{i}\" data-answer=\"{k}\"><span class=\"quiz-class-text\">{escaped_text}</span><span class=\"quiz-class-choices\" role=\"group\" aria-label=\"Categoria del caso {}\">{choices}</span><span class=\"quiz-class-status\" aria-live=\"polite\"></span></li>",
+            i + 1
+        ));
+        solution.push_str(&format!(
+            "<li>{escaped_text} → <strong>{}</strong></li>",
+            escape_html(category)
+        ));
+    }
+
+    let question = parse_markdown_prose(text(quiz.get("question")));
+    let explanation = quiz_explanation_html(quiz);
+
+    format!(
+        "<div class=\"step-quiz\" data-quiz-interactive=\"true\" data-quiz-type=\"classification\">{QUIZ_LABEL}<div class=\"quiz-question\">{question}</div><div class=\"quiz-instruction\">Scegli la categoria di ogni caso, poi premi Verifica.</div><ol class=\"quiz-class-list\">{cases_html}</ol><div class=\"quiz-check-bar\"><button type=\"button\" class=\"quiz-check-btn\">Verifica</button></div>{QUIZ_FEEDBACK}<details class=\"quiz-reveal\"><summary>Mostra la risposta e la spiegazione</summary><div class=\"quiz-explanation\"><strong>Classificazione corretta:</strong><ul class=\"quiz-class-solution\">{solution}</ul>{explanation}</div></details></div>"
+    )
+}
+
+fn render_free_quiz(quiz: &Value, kind: &str) -> String {
+    let (instruction, rows) = match kind {
+        "short-answer" => (
+            "Scrivi una risposta breve, poi confrontala con la risposta modello.",
+            2,
+        ),
+        "explain" => (
+            "Spiega con parole tue, poi confronta la tua spiegazione con la risposta modello.",
+            5,
+        ),
+        _ => (
+            "Trova l'errore nella soluzione, scrivi dove si trova e perché, poi confronta con la risposta modello.",
+            4,
+        ),
+    };
+
+    let question = parse_markdown_prose(text(quiz.get("question")));
+    let model_answer = parse_markdown_prose(text(quiz.get("modelAnswer")));
+    let explanation = quiz_explanation_html(quiz);
+
+    format!(
+        "<div class=\"step-quiz\" data-quiz-interactive=\"true\" data-quiz-type=\"{kind}\">{QUIZ_LABEL}<div class=\"quiz-question\">{question}</div><div class=\"quiz-instruction\">{instruction}</div><textarea class=\"quiz-free-answer\" rows=\"{rows}\" aria-label=\"La tua risposta\" placeholder=\"Scrivi qui la tua risposta (facoltativo)\"></textarea><div class=\"quiz-check-bar\"><button type=\"button\" class=\"quiz-model-btn\">Mostra risposta modello</button></div><div class=\"quiz-model-answer\" hidden><strong>Risposta modello:</strong>{model_answer}<div class=\"quiz-self-assess\" role=\"group\" aria-label=\"La tua risposta corrisponde alla risposta modello?\"><span class=\"quiz-self-prompt\">La tua risposta corrisponde?</span><button type=\"button\" class=\"quiz-self-btn\" data-self=\"si\" aria-pressed=\"false\">Sì</button><button type=\"button\" class=\"quiz-self-btn\" data-self=\"in-parte\" aria-pressed=\"false\">In parte</button><button type=\"button\" class=\"quiz-self-btn\" data-self=\"no\" aria-pressed=\"false\">No</button></div></div>{QUIZ_FEEDBACK}<details class=\"quiz-reveal\"><summary>Mostra la spiegazione</summary><div class=\"quiz-explanation\">{explanation}</div></details></div>"
+    )
+}
+
 fn render_quiz_html(node: &Value) -> Result<String, String> {
     if !js_truthy(node.get("quiz")) {
         return Ok(String::new());
@@ -531,6 +606,10 @@ fn render_quiz_html(node: &Value) -> Result<String, String> {
     match quiz.get("type").and_then(Value::as_str) {
         Some("ordering") => return Ok(render_ordering_quiz(quiz)),
         Some("fill-in") => return Ok(render_fill_in_quiz(quiz)),
+        Some("classification") => return Ok(render_classification_quiz(quiz)),
+        Some(kind @ ("short-answer" | "explain" | "find-error")) => {
+            return Ok(render_free_quiz(quiz, kind))
+        }
         _ => {}
     }
     let options = quiz.get("options").and_then(Value::as_array);
@@ -1076,5 +1155,67 @@ mod tests {
         });
         let html2 = render_node_html(&no_blanks, 0).unwrap();
         assert!(html2.contains("data-answers=\"[]\""));
+    }
+
+    #[test]
+    fn classification_quiz_renders_one_button_group_per_case() {
+        let node = json!({
+            "nodeId": "cls",
+            "title": "Classificazione",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "Classifica",
+                "type": "classification",
+                "categories": ["Pari", "Dispari"],
+                "cases": [
+                    { "text": "a < b", "category": "Pari" },
+                    { "text": "Tre", "category": "Dispari" },
+                    { "text": "Quattro", "category": "Pari" }
+                ],
+                "explanation": "E"
+            }
+        });
+
+        let html = render_node_html(&node, 0).unwrap();
+        assert!(html.contains("data-quiz-type=\"classification\""));
+        assert_eq!(html.matches("class=\"quiz-class-case\"").count(), 3);
+        assert_eq!(html.matches("class=\"quiz-class-choice\"").count(), 6);
+        assert_eq!(html.matches("role=\"group\"").count(), 3);
+        assert!(html.contains("data-case=\"0\" data-answer=\"0\""));
+        assert!(html.contains("data-case=\"1\" data-answer=\"1\""));
+        assert!(html.contains("data-case=\"2\" data-answer=\"0\""));
+        assert!(html.contains("a &lt; b"));
+        assert!(html.contains("<ul class=\"quiz-class-solution\"><li>a &lt; b → <strong>Pari</strong></li>"));
+        assert_eq!(html, render_node_html(&node, 0).unwrap());
+    }
+
+    #[test]
+    fn free_quizzes_render_the_model_answer_hidden_with_three_self_assessment_buttons() {
+        for kind in ["short-answer", "explain", "find-error"] {
+            let node = json!({
+                "nodeId": "free",
+                "title": "Libero",
+                "tier": "derivation",
+                "content": "x",
+                "quiz": {
+                    "question": "Spiega",
+                    "type": kind,
+                    "modelAnswer": "Vale $x^2$ perché **sì**.",
+                    "explanation": "E"
+                }
+            });
+
+            let html = render_node_html(&node, 0).unwrap();
+            assert!(html.contains(&format!("data-quiz-type=\"{kind}\"")));
+            assert_eq!(html.matches("<textarea class=\"quiz-free-answer\"").count(), 1);
+            assert!(html.contains("<div class=\"quiz-model-answer\" hidden>"));
+            assert!(html.contains("$x^2$"));
+            assert!(html.contains("<strong>sì</strong>"));
+            assert_eq!(html.matches("data-self=\"si\"").count(), 1);
+            assert_eq!(html.matches("data-self=\"in-parte\"").count(), 1);
+            assert_eq!(html.matches("data-self=\"no\"").count(), 1);
+            assert!(html.contains("Mostra risposta modello"));
+        }
     }
 }

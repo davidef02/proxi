@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const PORT = 4399;
+const PORT = Number(process.env.E2E_PORT) || 4399;
 
 export default defineConfig({
   testDir: ".",

@@ -38,9 +38,7 @@ card counts catch up.
 Every session is distilled into `courses/<course>/lessons/NNNN-<slug>.html`, numbered per course.
 `lesson init` creates it in Phase 2 from `assets/lesson-template.html` (CSS embedded, KaTeX and
 Mermaid from CDN); `append` adds each node in Phase 3. `append` checks a quiz that has a `type`
-the way `write_node` does (`Invalid node payload: …` names the field). Appending an ordering or
-fill-in node to a lesson file made before those question types regenerates the file from the
-current template and its data island.
+the way `write_node` does (`Invalid node payload: …` names the field). Appending a typed question (ordering, fill-in, classification, short-answer, explain, find-error) to a lesson file made before its template controllers regenerates the file from the current template and its data island.
 
 - **Prose lessons.** Lessons written before the engine carry metadata with `nodes: []` and the
   board reads them as "prosa". Leave them that way: backfilling invented nodes falsifies what was

@@ -35,6 +35,40 @@ const fillInNode = {
   },
 };
 
+const classNode = {
+  nodeId: "cls",
+  title: "Classificazione",
+  tier: "derivation",
+  content: "z",
+  quiz: {
+    question: "Pari o dispari?",
+    type: "classification",
+    categories: ["Pari", "Dispari"],
+    cases: [
+      { text: "Due", category: "Pari" },
+      { text: "Tre", category: "Dispari" },
+      { text: "Quattro", category: "Pari" },
+      { text: "Sette", category: "Dispari" },
+      { text: "Dieci", category: "Pari" },
+      { text: "Undici", category: "Dispari" },
+    ],
+    explanation: "Definizione di parità.",
+  },
+};
+
+const explainNode = {
+  nodeId: "exp",
+  title: "Spiegazione",
+  tier: "derivation",
+  content: "Sia $x^2$ un quadrato.",
+  quiz: {
+    question: "Spiega perché.",
+    type: "explain",
+    modelAnswer: "Il quadrato vale $x^2$ per ogni **x**.",
+    explanation: "Proprietà.",
+  },
+};
+
 let data: string;
 
 function lesson(args: string[]): string {
@@ -58,6 +92,16 @@ function append(file: string, node: object): void {
 
 async function open(page: Page, file: string): Promise<void> {
   await page.route("https://cdn.jsdelivr.net/**", (r) => r.abort());
+  await page.goto(pathToFileURL(path.resolve(data, file)).href);
+}
+
+async function openWithKatex(page: Page, file: string): Promise<void> {
+  await page.route("https://cdn.jsdelivr.net/**", (r) => r.abort());
+  await page.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/katex@[^/]+\/dist\/(.+)$/, (r) => {
+    const match = r.request().url().match(/^https:\/\/cdn\.jsdelivr\.net\/npm\/katex@[^/]+\/dist\/([^?#]+)/);
+    if (!match) return r.abort();
+    return r.fulfill({ path: path.join(repoRoot, "node_modules/katex/dist", match[1]) });
+  });
   await page.goto(pathToFileURL(path.resolve(data, file)).href);
 }
 
@@ -170,4 +214,78 @@ test("an ordering node appended to an old lesson works after regeneration", asyn
   await solve();
   await quiz.locator(".quiz-check-btn").click();
   await expect(quiz.locator(".quiz-feedback-banner")).toHaveAttribute("data-result", "corretta");
+});
+
+test("classification: 4 of 6 right is parziale with the 2 wrong cases marked", async ({ page }) => {
+  const file = init("Classificazione");
+  append(file, classNode);
+  await open(page, file);
+
+  const quiz = page.locator('.step-quiz[data-quiz-type="classification"]');
+  const cases = quiz.locator(".quiz-class-case");
+  const banner = quiz.locator(".quiz-feedback-banner");
+
+  const firstChoice = cases.nth(0).getByRole("button", { name: "Pari", exact: true });
+  await firstChoice.focus();
+  await page.keyboard.press("Enter");
+  await expect(firstChoice).toHaveAttribute("aria-pressed", "true");
+
+  await cases.nth(1).getByRole("button", { name: "Dispari", exact: true }).click();
+  await cases.nth(2).getByRole("button", { name: "Pari", exact: true }).click();
+  await cases.nth(3).getByRole("button", { name: "Dispari", exact: true }).click();
+  await cases.nth(4).getByRole("button", { name: "Dispari", exact: true }).click();
+  await cases.nth(5).getByRole("button", { name: "Pari", exact: true }).click();
+
+  await quiz.locator(".quiz-check-btn").click();
+  await expect(banner).toHaveAttribute("data-result", "parziale");
+  await expect(quiz.locator(".quiz-class-case.is-misplaced")).toHaveCount(2);
+  await expect(cases.nth(4)).toHaveClass(/is-misplaced/);
+  await expect(cases.nth(5)).toHaveClass(/is-misplaced/);
+  await expect(quiz.locator(".quiz-class-case.is-placed")).toHaveCount(4);
+  await expect(quiz.locator(".quiz-retry-btn")).toBeFocused();
+
+  await quiz.locator(".quiz-retry-btn").click();
+  await expect(cases.nth(0).getByRole("button", { name: "Pari", exact: true })).toBeFocused();
+  await cases.nth(4).getByRole("button", { name: "Pari", exact: true }).click();
+  await cases.nth(5).getByRole("button", { name: "Dispari", exact: true }).click();
+  await quiz.locator(".quiz-check-btn").click();
+  await expect(banner).toHaveAttribute("data-result", "corretta");
+});
+
+test("explain: the model answer shows with KaTeX and each self-assessment shows its feedback without network", async ({ page }) => {
+  const file = init("Spiegazione");
+  append(file, explainNode);
+  await openWithKatex(page, file);
+
+  const quiz = page.locator('.step-quiz[data-quiz-type="explain"]');
+  const model = quiz.locator(".quiz-model-answer");
+  const banner = quiz.locator(".quiz-feedback-banner");
+  const title = quiz.locator(".quiz-feedback-title");
+
+  await model.locator(".katex").first().waitFor({ state: "attached" });
+  await page.evaluate(() => document.fonts.ready);
+  await expect(model).toBeHidden();
+
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(r.url()));
+
+  await quiz.locator(".quiz-free-answer").fill("Perché x al quadrato è sempre non negativo.");
+  await quiz.locator(".quiz-model-btn").click();
+  await expect(model).toBeVisible();
+  await expect(model.locator(".katex").first()).toBeVisible();
+  await expect(quiz.locator(".quiz-self-btn").first()).toBeFocused();
+
+  await quiz.locator('.quiz-self-btn[data-self="si"]').click();
+  await expect(banner).toHaveAttribute("data-result", "corretta");
+  await expect(title).toHaveText("✓ Risposta in linea con il modello");
+
+  await quiz.locator('.quiz-self-btn[data-self="in-parte"]').click();
+  await expect(banner).toHaveAttribute("data-result", "parziale");
+  await expect(title).toHaveText("◐ Risposta parziale");
+
+  await quiz.locator('.quiz-self-btn[data-self="no"]').click();
+  await expect(banner).toHaveAttribute("data-result", "sbagliata");
+  await expect(title).toHaveText("✗ Risposta da rivedere");
+
+  expect(requests).toEqual([]);
 });

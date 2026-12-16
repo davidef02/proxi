@@ -658,3 +658,189 @@ fn append_regenerates_a_lesson_made_with_the_old_template() {
         .expect("island exists");
     assert_eq!(doc["nodes"].as_array().expect("nodes").len(), 1);
 }
+
+#[test]
+fn append_accepts_classification_and_free_quizzes_and_rejects_active_html() {
+    use serde_json::json;
+
+    let t = common::temp_dir("lesson-cls-free-quiz-validation");
+    let data = t.0.join("data");
+    let cwd = t.0.join("cwd");
+    fs::create_dir_all(&cwd).expect("create cwd");
+
+    let run = run_lesson(&data, &cwd, &["init", "--topic", "A"], None);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+
+    let free_model = "Vale $x^2$ perché **sì**.";
+    let valid_nodes = [
+        (
+            "cls.json",
+            json!({
+                "nodeId": "cls",
+                "title": "Classificazione",
+                "tier": "derivation",
+                "content": "x",
+                "quiz": {
+                    "question": "Classifica i numeri",
+                    "type": "classification",
+                    "categories": ["Pari", "Dispari"],
+                    "cases": [
+                        {"text": "Due", "category": "Pari"},
+                        {"text": "Tre", "category": "Dispari"},
+                        {"text": "Quattro", "category": "Pari"},
+                        {"text": "Sette", "category": "Dispari"},
+                        {"text": "Dieci", "category": "Pari"},
+                        {"text": "Undici", "category": "Dispari"}
+                    ],
+                    "explanation": "e"
+                }
+            }),
+        ),
+        (
+            "short.json",
+            json!({
+                "nodeId": "short",
+                "title": "Breve",
+                "tier": "derivation",
+                "content": "y",
+                "quiz": {
+                    "question": "Rispondi",
+                    "type": "short-answer",
+                    "modelAnswer": free_model,
+                    "explanation": "e"
+                }
+            }),
+        ),
+        (
+            "exp.json",
+            json!({
+                "nodeId": "exp",
+                "title": "Spiega",
+                "tier": "derivation",
+                "content": "y",
+                "quiz": {
+                    "question": "Spiega",
+                    "type": "explain",
+                    "modelAnswer": free_model,
+                    "explanation": "e"
+                }
+            }),
+        ),
+        (
+            "err.json",
+            json!({
+                "nodeId": "err",
+                "title": "Errore",
+                "tier": "derivation",
+                "content": "y",
+                "quiz": {
+                    "question": "Trova l'errore",
+                    "type": "find-error",
+                    "modelAnswer": free_model,
+                    "explanation": "e"
+                }
+            }),
+        ),
+    ];
+
+    for (name, node) in &valid_nodes {
+        assert!(
+            proxi::tools::node::validate(&json!({"planNode": "N1", "node": node})).is_ok(),
+            "{name} should pass write_node validation"
+        );
+        fs::write(data.join(name), serde_json::to_string(node).unwrap()).expect("write payload");
+        let run = run_lesson(
+            &data,
+            &cwd,
+            &[
+                "append",
+                "--lesson",
+                "lessons/0001-a.html",
+                "--node-file",
+                name,
+            ],
+            None,
+        );
+        assert_eq!(run.code, 0, "{name}: {}", run.stderr);
+    }
+
+    let lesson_file = data.join("lessons/0001-a.html");
+    let lesson_html = fs::read_to_string(&lesson_file).expect("read lesson html");
+    assert!(lesson_html.contains("data-quiz-type=\"classification\""));
+    assert!(lesson_html.contains("data-quiz-type=\"explain\""));
+    assert!(lesson_html.contains("class=\"quiz-model-answer\" hidden"));
+
+    let before = fs::read(&lesson_file).expect("read lesson");
+
+    let invalid_nodes = [
+        json!({
+            "nodeId": "bad-exp",
+            "title": "Spiega",
+            "tier": "derivation",
+            "content": "y",
+            "quiz": {
+                "question": "Spiega",
+                "type": "explain",
+                "modelAnswer": "<script>alert(1)</script>",
+                "explanation": "e"
+            }
+        }),
+        json!({
+            "nodeId": "bad-cls",
+            "title": "Classificazione",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "Classifica",
+                "type": "classification",
+                "categories": ["Pari", "Dispari"],
+                "cases": [
+                    {"text": "<img src=x onerror=y>", "category": "Pari"},
+                    {"text": "Tre", "category": "Dispari"}
+                ],
+                "explanation": "e"
+            }
+        }),
+    ];
+
+    for (idx, node) in invalid_nodes.iter().enumerate() {
+        let issues = proxi::tools::node::validate_quiz(&node["quiz"]).unwrap_err();
+        assert_eq!(
+            proxi::tools::node::validate(&json!({"planNode": "N1", "node": node})).unwrap_err(),
+            issues,
+            "case {idx}"
+        );
+        if idx == 0 {
+            assert_eq!(
+                issues,
+                vec!["node.quiz.modelAnswer: active HTML (<script, <iframe, on*= handlers, javascript:) is not allowed"]
+            );
+        }
+        let name = format!("bad-cls-free-{idx}.json");
+        fs::write(data.join(&name), serde_json::to_string(node).unwrap()).expect("write bad");
+        let run = run_lesson(
+            &data,
+            &cwd,
+            &[
+                "append",
+                "--lesson",
+                "lessons/0001-a.html",
+                "--node-file",
+                &name,
+            ],
+            None,
+        );
+        assert_eq!(run.code, 1, "case {idx}");
+        assert_eq!(run.stdout, "", "case {idx}");
+        assert_eq!(
+            run.stderr,
+            format!("Error: Invalid node payload: {}\n", issues.join("; ")),
+            "case {idx}"
+        );
+        assert_eq!(
+            fs::read(&lesson_file).expect("read after"),
+            before,
+            "case {idx}: lesson file changed"
+        );
+    }
+}

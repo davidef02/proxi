@@ -15,8 +15,8 @@ pub const ISLAND_OPEN: &str = "<script type=\"application/json\" id=\"lesson-dat
 pub const SCRIPT_CLOSE: &str = "</script>";
 pub const INJECTION_POINT: &str = "<!-- NODES_INJECTION_POINT -->";
 pub const TEMPLATE_REL: &str = "assets/lesson-template.html";
-/// The template's quiz controllers carry this comment: a lesson file without it predates ordering and fill-in.
-pub const QUIZ_TYPES_MARKER: &str = "proxi-quiz-types: ordering fill-in";
+/// The template's quiz controllers carry this comment: a lesson file without it predates the current quiz types.
+pub const QUIZ_TYPES_MARKER: &str = "proxi-quiz-types: ordering fill-in classification self-assess";
 
 /// Reads the embedded lesson document out of a lesson artifact's data island.
 /// `Ok(None)` means no island: a hand-authored lesson, not an artifact.
@@ -365,18 +365,20 @@ pub fn append_node(o: AppendOptions) -> Result<AppendResult, String> {
     let node_html = render::render_node_html(node, index)?;
     let node_id = node.get("nodeId").cloned();
 
+    let quiz_type = doc["nodes"][index]
+        .get("quiz")
+        .and_then(|q| q.get("type"))
+        .and_then(Value::as_str);
     let needs_controllers = matches!(
-        doc["nodes"][index]
-            .get("quiz")
-            .and_then(|q| q.get("type"))
-            .and_then(Value::as_str),
-        Some("ordering" | "fill-in")
+        quiz_type,
+        Some("ordering" | "fill-in" | "classification" | "short-answer" | "explain" | "find-error")
     );
     if needs_controllers && !raw.contains(QUIZ_TYPES_MARKER) {
         let template = load_template(&base, &crate::data_root::repo_root())?;
         if !template.contains(QUIZ_TYPES_MARKER) {
+            let quiz_type = quiz_type.unwrap_or("typed");
             return Err(format!(
-                "Cannot add an ordering or fill-in question to {file_path}: the lesson template ({TEMPLATE_REL}) has no controllers for them. Update it, or delete the data folder's copy of it."
+                "Cannot add a {quiz_type} question to {file_path}: the lesson template ({TEMPLATE_REL}) has no controllers for it. Update it, or delete the data folder's copy of it."
             ));
         }
         let html = render_full_lesson(&doc, &template)?;
@@ -1618,6 +1620,40 @@ mod tests {
         .expect_err("refuse stale template");
         assert!(err.contains("has no controllers"), "got {err}");
         assert_eq!(fs::read(&init.file_path).expect("read after"), before);
+    }
+
+    #[test]
+    fn append_regenerates_a_lesson_made_with_the_ordering_template() {
+        let tmp = temp_dir("append-regen-ordering");
+        let init = init_lesson(&init_options(&tmp.0, "T", "Titolo")).expect("init");
+        let old = fs::read_to_string(&init.file_path)
+            .expect("read")
+            .replace(QUIZ_TYPES_MARKER, "proxi-quiz-types: ordering fill-in");
+        fs::write(&init.file_path, old).expect("write ordering-era file");
+
+        let cls_node = json!({
+            "nodeId": "cls",
+            "title": "Classificazione",
+            "tier": "derivation",
+            "content": "x",
+            "quiz": {
+                "question": "Classifica",
+                "type": "classification",
+                "categories": ["Pari", "Dispari"],
+                "cases": [
+                    {"text": "Due", "category": "Pari"},
+                    {"text": "Tre", "category": "Dispari"}
+                ],
+                "explanation": "e"
+            }
+        });
+        append_node(append_options(&tmp.0, &init.file_path, cls_node))
+            .expect("append classification");
+
+        let updated = fs::read_to_string(&init.file_path).expect("read updated");
+        assert!(updated.contains(QUIZ_TYPES_MARKER));
+        assert!(updated.contains("function initClassificationQuiz"));
+        assert!(updated.contains("data-quiz-type=\"classification\""));
     }
 
     #[test]
