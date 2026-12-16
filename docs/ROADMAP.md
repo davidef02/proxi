@@ -21,23 +21,9 @@ Vision: Ottimizzare il processo di apprendimento riducendo al minimo l'attrito n
 - [x] M05 Backend Rust (2026-11-18): Backend e comandi in un unico binario Rust
 - [x] M06 App nativa Tauri (2026-12-03): App Tauri firmata e autoaggiornabile, avvio e RAM entro gli obiettivi.
 - [x] M07 Interfaccia essenziale (2026-12-09): Barra unica, azione consigliata a un clic, mappa silenziosa, passo successivo ovunque.
-- [ ] M08 Varietà di esercizi
+- [x] M08 Varietà di esercizi (2026-12-16): Domande varie in sessione e lezione, risposte libere corrette, guida Anki.
 - [ ] M09 Materiale del corso
 - [ ] M10 Modelli locali
-
-## M08 Varietà di esercizi
-Goal: Sessioni e lezioni alternano tipi di domanda scelti per evidenza e ripescano concetti di lezioni precedenti.
-Exit:
-- In sessione il tutor può porre: risposta breve (opzioni solo su richiesta), ordinamento di passi, completamento, trova l'errore, spiega con parole tue, classificazione di casi a confronto.
-- Le risposte libere ricevono un esito (corretta, parziale, sbagliata) con una diagnosi e aggiornano il grafo come i quiz.
-- La lezione HTML standalone ripropone i tipi correggibili senza modello: ordinamento, completamento, classificazione.
-- Ogni lezione ha almeno una domanda che mescola un concetto nuovo con uno già studiato.
-- `pedagogy.md` e `teach` dicono quando usare ciascun tipo, con fonti verificate.
-- Da Ripasso si apre una guida in italiano per configurare Anki al meglio (FSRS, ritenzione desiderata, limiti giornalieri).
-Settled:
-- In sessione corregge il tutor stesso; nella lezione HTML le domande libere mostrano una risposta modello e ci si autovaluta.
-- Out: automatizzare FSRS; lo si attiva a mano seguendo la guida.
-- Le citazioni della ricerca didattica (report Gemini Flash, 2026-11-23) si riverificano prima di entrare in `pedagogy.md`.
 
 ## M09 Materiale del corso
 Goal: Carico PDF, PowerPoint e documenti in un corso o in una lezione, e il tutor pianifica e insegna su quel materiale citando pagina e slide, come le fonti di NotebookLM.
